@@ -5,6 +5,7 @@ import numpy as np
 from pathlib import Path
 import subprocess
 import sys
+import multiprocessing
 
 
 # axis dirextions:
@@ -30,7 +31,7 @@ CM_MULTIPLIER = 1 / 1.5
 XFOIL_FAIL_TOLERANCE = 2
 REYNOLDS_MAX_INTERPOLATION_RATIO = 1.2
 MACH_INTERPOLATION_DISTANCE = 0.1
-MAX_THREADS = 20
+MAX_THREADS = 4
 
 ARROW_SIZE_MULTIPLIER = 0.1
 
@@ -77,12 +78,12 @@ timer.start(20)
 sys.exit(app.exec())
 """
 
-# 1. Start the completely isolated PFD window
-pfd_proc = subprocess.Popen(
-    [sys.executable, "-c", _PFD_SCRIPT],
-    stdin=subprocess.PIPE,
-    text=True
-)
+if __name__ == "__main__":
+    pfd_proc = subprocess.Popen(
+        [sys.executable, "-c", _PFD_SCRIPT],
+        stdin=subprocess.PIPE,
+        text=True
+    )
 
 def update_pfd(pitch, roll, airspeed, altitude):
     if pfd_proc.poll() is None:
@@ -245,19 +246,15 @@ def get_xfoil_data_no_interpolation(name, flapx, flapy, flapang, reynolds, mach)
         return xFoil_generate_csv_selig(name, reynolds, mach)
 
 def bulk_run_xfoil(name, flapx, flapy, flapangs, reynoldsList, machs):
-    threads = []
+    tasks = []
     for flapang in flapangs:
         for reynolds in reynoldsList:
             if reynolds != 0:
                 for mach in machs:
-                    threads.append(threading.Thread(target=get_xfoil_data_no_interpolation, args=(name, flapx, flapy, flapang, reynolds, mach,)))
+                    tasks.append([name, flapx, flapy, flapang, reynolds, mach])
 
-                    if len(threads) >= MAX_THREADS:
-                        for thread in threads:
-                            thread.start()
-                        for thread in threads:
-                            thread.join()
-                        threads = []
+    with multiprocessing.Pool(processes=MAX_THREADS) as pool:
+        pool.starmap(get_xfoil_data_no_interpolation, tasks)
 
 
 def interpolate_xfoil(data1, data2, ratio):
@@ -1217,56 +1214,59 @@ class DynamicModel:
             
             
             
-        
-# xfoil in threading: (not working)
+if __name__ == "__main__":
+    multiprocessing.set_start_method('spawn')
 
-#reynoldsList = get_already_calculated_reynolds("NACA4412", 0.8, 0.5, 0, 0)
-#bulk_run_xfoil("NACA4412", 0.8, 0.5, [-30, -20, -10, 10, 20, 30], reynoldsList, [0, 0.1])
+    
+    # xfoil in multiprocessing:
 
-
-
-
-
-# testing plots:
-
-dynamic = DynamicModel()
-dynamic.load_madm2("models/test.madm2")
+    reynoldsList = get_already_calculated_reynolds("NACA4412", 0.8, 0.5, 0, 0)
+    bulk_run_xfoil("NACA4412", 0.8, 0.5, [-30, -20, -10, 10, 20, 30], reynoldsList, [0, 0.1])
 
 
 
-# trim optimization test
-
-dynamic.airspeed = 10
-dynamic.acc = 1
-dynamic.pathAngle = 10
-print("Optimal tail trim angle:", dynamic.optimize_variable_for_moment("trim", 0, 0))
 
 
-test = dynamic.compile()
-test.clear_model_diagram()
-test.display_airfoils()
+    # testing plots:
+
+    dynamic = DynamicModel()
+    dynamic.load_madm2("models/test.madm2")
 
 
 
-# moment - velocity graph test:
+    # trim optimization test
 
-fig = plt.figure().add_subplot()
-fig.set_xlabel("Airspeed - $ms^{-1}$")
-fig.set_ylabel("X-Axis Moment - $Nm$")
-
-for p in [-30, -20, -10, 0, 10, 20, 30]:
-    dynamic.set_variable("elevator", str(p))
-    dynamic.compile().graph_x_moment_velocity(0, 30, 100, 0, 0, "elevator = " + str(p) + "°", fig)
+    dynamic.airspeed = 10
+    dynamic.acc = 1
+    dynamic.pathAngle = 10
+    print("Optimal tail trim angle:", dynamic.optimize_variable_for_moment("trim", 0, 0))
 
 
+    test = dynamic.compile()
+    test.clear_model_diagram()
+    test.display_airfoils()
 
-# acceleration & AoA convergence tests:
-airspeed = 10
 
-for acc in range(0, 20):
-    print("target a =", acc, "m/s^2\tAoA =", test.solve_AoA(airspeed, 0, acc, fixPitch = False), "°\ta =", round(test.force[2]/test.mass, 5), "m/s^2")
-    test.redraw_model_diagram()
-    if test.is_stalled():
-        break
 
-pfd_proc.terminate()
+    # moment - velocity graph test:
+
+    fig = plt.figure().add_subplot()
+    fig.set_xlabel("Airspeed - $ms^{-1}$")
+    fig.set_ylabel("X-Axis Moment - $Nm$")
+
+    for p in [-30, -20, -10, 0, 10, 20, 30]:
+        dynamic.set_variable("elevator", str(p))
+        dynamic.compile().graph_x_moment_velocity(0, 30, 100, 0, 0, "elevator = " + str(p) + "°", fig)
+
+
+
+    # acceleration & AoA convergence tests:
+    airspeed = 10
+
+    for acc in range(0, 20):
+        print("target a =", acc, "m/s^2\tAoA =", test.solve_AoA(airspeed, 0, acc, fixPitch = False), "°\ta =", round(test.force[2]/test.mass, 5), "m/s^2")
+        test.redraw_model_diagram()
+        if test.is_stalled():
+            break
+
+    pfd_proc.terminate()
