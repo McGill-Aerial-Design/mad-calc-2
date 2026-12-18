@@ -3,7 +3,9 @@ from matplotlib import pyplot as plt
 import math
 import numpy as np
 from pathlib import Path
-import threading
+import subprocess
+import sys
+
 
 # axis dirextions:
 # positive x: towards tail
@@ -31,6 +33,68 @@ MACH_INTERPOLATION_DISTANCE = 0.1
 MAX_THREADS = 20
 
 ARROW_SIZE_MULTIPLIER = 0.1
+
+
+
+# pfd display:
+
+_PFD_SCRIPT = """
+import sys
+from PySide6.QtWidgets import QApplication, QMainWindow
+from PySide6.QtCore import QTimer
+from pyG5.pyG5View import pyG5AIWidget, g5Width, g5Height
+
+app = QApplication(sys.argv)
+window = QMainWindow()
+pfd = pyG5AIWidget(window)
+window.setCentralWidget(pfd)
+window.resize(g5Width, g5Height)
+window.setWindowTitle("MAD-Calc 2 PFD")
+window.show()
+
+# Read lines from stdin without blocking Qt
+import select
+def poll_stdin():
+    latest = None
+    while select.select([sys.stdin], [], [], 0)[0]:
+        line = sys.stdin.readline()
+        if not line:
+            app.quit()
+            return
+        latest = line
+    if latest:
+        data = latest.split(",")
+        pfd.pitchAngle(float(data[0]))
+        pfd.rollAngle(float(data[1]))
+        pfd.kias(float(data[2]))
+        pfd.altitude(float(data[3]))
+
+        # maybe add more display parameters here later
+
+timer = QTimer()
+timer.timeout.connect(poll_stdin)
+timer.start(20)
+sys.exit(app.exec())
+"""
+
+# 1. Start the completely isolated PFD window
+pfd_proc = subprocess.Popen(
+    [sys.executable, "-c", _PFD_SCRIPT],
+    stdin=subprocess.PIPE,
+    text=True
+)
+
+def update_pfd(pitch, roll, airspeed, altitude):
+    if pfd_proc.poll() is None:
+        msg = str(pitch) + "," + str(roll) + "," + str(airspeed) + "," + str(altitude) + "\n"
+        pfd_proc.stdin.write(msg)
+        pfd_proc.stdin.flush()
+
+
+
+
+
+
 
 def get_reynolds(chord, v):
     return int(chord * v / (KINEMATIC_VISCOSITY))
@@ -342,6 +406,9 @@ def get_xfoil_data_no_mach_interpolation(name, flapx, flapy, flapang, reynolds, 
 
 
 def get_xfoil_data(name, flapx, flapy, flapang, reynolds, mach, availableAngles=None):
+    #if mach < 0.3:
+    #    mach = 0 # get same results anyway, so spend less time generating xfoil data
+    
     mach1 = mach - mach % MACH_INTERPOLATION_DISTANCE
     mach2 = mach1 + MACH_INTERPOLATION_DISTANCE
 
@@ -653,6 +720,8 @@ class StaticModel:
         self.mass = 0
         self.force = [0, 0, 0]
         self.moment = [0, 0, 0]
+        self.airspeed = 0
+        self.altitude = 0
 
     def get_fig(self):
         return [self.model_diagram_fig, self.model_diagram]
@@ -715,6 +784,7 @@ class StaticModel:
         self.display_airfoils(False)
         self.display_weights(False)
         self.display_resultants()
+        self.update_pfd()
 
     def get_max_dimension(self):
         maxDim = 0
@@ -728,6 +798,8 @@ class StaticModel:
         return maxDim
 
     def update_xfoil_data(self, airspeed):
+        self.airspeed = airspeed
+        
         if airspeed == 0:
             return False
         
@@ -739,6 +811,8 @@ class StaticModel:
             element.update_forces(incidence, airspeed)
         for element in self.massElements:
             element.update_weight(pathAngle + incidence)
+
+        self.pitch = pathAngle + incidence
 
     def update_cg(self):
         cg = [0, 0, 0]
@@ -856,7 +930,15 @@ class StaticModel:
         if label != None:
             fig.legend()
         plt.show(block=False)
-            
+
+    def update_pfd(self):
+        update_pfd(self.pitch, self.roll, self.airspeed, self.altitude)
+        """
+        pfd.pitchAngle(self.pitch)
+        pfd.rollAngle(self.roll)
+        pfd.kias(self.airspeed)
+        pfd.update()
+        app.processEvents()"""
             
 
 class DynamicWing:
@@ -1059,7 +1141,7 @@ class DynamicModel:
             return None
         return static.moment
 
-    def optimize_variable_for_moment(self, varName, desiredMoment, momentAxis, tolerance = 0.01):
+    def optimize_variable_for_moment(self, varName, desiredMoment, momentAxis, tolerance = 0.001):
         negativeCorrelation = False
         m0 = self.get_moment()[momentAxis]
         m1 = m0
@@ -1174,7 +1256,7 @@ fig.set_ylabel("X-Axis Moment - $Nm$")
 
 for p in [-30, -20, -10, 0, 10, 20, 30]:
     dynamic.set_variable("elevator", str(p))
-    dynamic.compile().graph_x_moment_velocity(0, 20, 40, 0, 0, "elevator = " + str(p) + "°", fig)
+    dynamic.compile().graph_x_moment_velocity(0, 30, 100, 0, 0, "elevator = " + str(p) + "°", fig)
 
 
 
@@ -1187,3 +1269,4 @@ for acc in range(0, 20):
     if test.is_stalled():
         break
 
+pfd_proc.terminate()
