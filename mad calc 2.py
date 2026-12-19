@@ -679,14 +679,22 @@ class AeroElement:
         
 
 class MassElement:
-    def __init__(self, mass, x, y, z):
+    def __init__(self, mass, x, y, z, Ixx, Iyy, Izz, Ixy, Ixz, Iyz):
         self.mass = mass
         self.position = [x, y, z]
-        weight = [0, -9.81 * mass]
+        self.Ixx = Ixx
+        self.Iyy = Iyy
+        self.Izz = Izz
+        self.Ixy = Ixy
+        self.Ixz = Ixz
+        self.Iyz = Iyz
+        weight = [0, 0, -9.81 * mass]
 
-    def update_weight(self, pitch):
-        self.weight = rotate_point(0, -9.81 * self.mass, pitch)
-        self.weight = [self.weight[0], 0, self.weight[1]]
+    def update_weight(self, pitch, roll):
+        x, z = rotate_point(0, -9.81 * self.mass, pitch)
+        x, y1 = rotate_point(x, 0, -roll)
+        z, y2 = rotate_point(z, 0, -roll)
+        self.weight = [x, y1 + y2, z]
     
     def display(self, parentModel):
         weight = self.weight
@@ -719,6 +727,12 @@ class StaticModel:
         self.moment = [0, 0, 0]
         self.airspeed = 0
         self.altitude = 0
+        self.Ixx = 0
+        self.Iyy = 0
+        self.Izz = 0
+        self.Ixy = 0
+        self.Ixz = 0
+        self.Iyz = 0
 
     def get_fig(self):
         return [self.model_diagram_fig, self.model_diagram]
@@ -807,7 +821,7 @@ class StaticModel:
         for element in self.aeroElements:
             element.update_forces(incidence, airspeed)
         for element in self.massElements:
-            element.update_weight(pathAngle + incidence)
+            element.update_weight(pathAngle + incidence, self.roll)
 
         self.pitch = pathAngle + incidence
 
@@ -818,6 +832,23 @@ class StaticModel:
             cg = add_vectors(cg, scale_vector(element.position, element.mass))
             self.mass += element.mass
         self.cg = scale_vector(cg, 1/self.mass)
+
+    def update_inertia(self):
+        self.update_cg()
+        self.Ixx = 0
+        self.Iyy = 0
+        self.Izz = 0
+        self.Ixy = 0
+        self.Ixz = 0
+        self.Iyz = 0
+        for element in self.massElements:
+            position = add_vectors(scale_vector(self.cg, -1), element.position)
+            self.Ixx += element.Ixx + element.mass * (element.position[1]**2 + position[2]**2)
+            self.Iyy += element.Iyy + element.mass * (element.position[0]**2 + position[2]**2)
+            self.Izz += element.Izz + element.mass * (element.position[0]**2 + position[1]**2)
+            self.Ixy += element.Ixy + element.mass * element.position[0] * position[1]
+            self.Ixy += element.Ixz + element.mass * element.position[0] * position[2]
+            self.Iyz += element.Iyz + element.mass * element.position[1] * position[2]
 
     def update_moment(self):
         self.update_cg()
@@ -838,6 +869,7 @@ class StaticModel:
         self.update_xfoil_data(airspeed)
         self.update_forces(AoA, airspeed, pathAngle)
         self.update_moment()
+        self.update_inertia()
         self.update_resultant_force()
 
     def is_stalled(self):
@@ -984,18 +1016,30 @@ class DynamicWing:
         return elements
 
 class DynamicMass:
-    def __init__(self, mass, x, y, z):
+    def __init__(self, mass, x, y, z, Ixx, Iyy, Izz, Ixy, Ixz, Iyz):
         self.mass = mass
         self.x = x
         self.y = y
         self.z = z
+        self.Ixx = Ixx
+        self.Iyy = Iyy
+        self.Izz = Izz
+        self.Ixy = Ixy
+        self.Ixz = Ixz
+        self.Iyz = Iyz
 
     def compile(self, variables):
         x = evaluate(self.x, variables)
         y = evaluate(self.y, variables)
         z = evaluate(self.z, variables)
+        Ixx = evaluate(self.Ixx, variables)
+        Iyy = evaluate(self.Iyy, variables)
+        Izz = evaluate(self.Izz, variables)
+        Ixy = evaluate(self.Ixy, variables)
+        Ixz = evaluate(self.Ixz, variables)
+        Iyz = evaluate(self.Iyz, variables)
         mass = evaluate(self.mass, variables)
-        return MassElement(mass, x, y, z)
+        return MassElement(mass, x, y, z, Ixx, Iyy, Izz, Ixy, Ixz, Iyz)
         
 class DynamicModel:
     def __init__(self):
@@ -1003,11 +1047,13 @@ class DynamicModel:
         self.wings = []
         self.masses = []
         self.fig = None
+        self.roll = 0
         self.pitch = 0
         self.pathAngle = 0
         self.fixPitch = False
         self.acc = 0
         self.airspeed = 0
+        self.altitude = 0
 
     def load_madm2(self, path):
         file = open(path, "r")
@@ -1087,7 +1133,13 @@ class DynamicModel:
                 mass = "0"
                 x = "0"
                 y = "0"
-                x = "0"
+                z = "0"
+                Ixx = "0"
+                Iyy = "0"
+                Izz = "0"
+                Ixy = "0"
+                Ixz = "0"
+                Iyz = "0"
                 for line in chunk:
                     if "=" in line:
                         line = line.split("=")
@@ -1100,8 +1152,20 @@ class DynamicModel:
                             x = x.strip()
                             y = y.strip()
                             z = z.strip()
+                        if line[0] == "Ixx":
+                            Ixx = line[1]
+                        if line[0] == "Iyy":
+                            Iyy = line[1]
+                        if line[0] == "Izz":
+                            Izz = line[1]
+                        if line[0] == "Ixy":
+                            Ixy = line[1]
+                        if line[0] == "Ixz":
+                            Ixz = line[1]
+                        if line[0] == "Iyz":
+                            Iyz = line[1]
 
-                self.masses.append(DynamicMass(mass, x, y, z))
+                self.masses.append(DynamicMass(mass, x, y, z, Ixx, Iyy, Izz, Ixy, Ixz, Iyz))
                 
                 
 
@@ -1112,6 +1176,11 @@ class DynamicModel:
             static.aeroElements.extend(wing.compile(self.variables))
         for mass in self.masses:
             static.massElements.append(mass.compile(self.variables))
+
+        static.pitch = self.pitch
+        static.roll = self.roll
+        static.airspeed = self.airspeed
+        static.altitude = self.altitude
         return static
 
     def get_variable_value(self, varName):
@@ -1290,11 +1359,16 @@ if __name__ == "__main__":
     test.display_airfoils()
 
 
-
+    """
     # moment - variable graph test:
+    
+    fig = plt.figure().add_subplot()
+    fig.set_xlabel("Elevator Deflection")
+    fig.set_ylabel("Pitch Moment - $Nm$")
+    
     for v in [8, 10, 12]:
         dynamic.airspeed = v
-        dynamic.graph_moment_variable(0, "elevator", -30, 30, 10, label="Airspeed = " + str(v) + "$ms^{-1}$")
+        dynamic.graph_moment_variable(0, "elevator", -30, 30, 10, label="Airspeed = " + str(v) + "$ms^{-1}$", fig=fig)
 
     dynamic.airspeed = 10
     plt.pause(5)
@@ -1304,16 +1378,17 @@ if __name__ == "__main__":
 
     fig = plt.figure().add_subplot()
     fig.set_xlabel("Airspeed - $ms^{-1}$")
-    fig.set_ylabel("X-Axis Moment - $Nm$")
+    fig.set_ylabel("Pitch Moment - $Nm$")
 
     for p in [-30, -20, -10, 0, 10, 20, 30]:
         dynamic.set_variable("elevator", str(p))
         dynamic.graph_pitch_moment_velocity(0, 30, 50, label="elevator = " + str(p) + "°", fig=fig)
 
-
+    """
 
     # acceleration & AoA convergence tests:
     airspeed = 10
+    test.roll = 60
 
     for acc in range(0, 20):
         print("target a =", acc, "m/s^2\tAoA =", test.solve_AoA(airspeed, 0, acc, fixPitch = False), "°\ta =", round(test.force[2]/test.mass, 5), "m/s^2")
