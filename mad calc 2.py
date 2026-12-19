@@ -896,13 +896,13 @@ class StaticModel:
         return (a1 + a2) / 2
 
 
-    def graph_x_moment_velocity(self, minimum, maximum, numSteps, pathAngle, acc, label=None, fig=None):
+    def graph_pitch_moment_velocity(self, minimum, maximum, numSteps, pathAngle, acc, label=None, fig=None):
         lowest = maximum
         highest = minimum
         if fig == None:
             fig = plt.figure().add_subplot()
             fig.set_xlabel("Airspeed - $ms^{-1}$")
-            fig.set_ylabel("X-Axis Moment - $Nm$")
+            fig.set_ylabel("Pitch Moment - $Nm$")
 
         tryVelocities = []
         for i in range(0, numSteps):
@@ -912,7 +912,7 @@ class StaticModel:
         moments = []
         for v in tryVelocities:
             self.solve_AoA(v, pathAngle, acc)
-            self.redraw_model_diagram()
+            #self.redraw_model_diagram()
             if not self.is_stalled():
                 self.update_moment()
                 velocities.append(v)
@@ -1210,6 +1210,49 @@ class DynamicModel:
         
         self.set_variable(varName, (v0 + v1) / 2)
         return (v0 + v1) / 2
+
+    def graph_moment_variable(self, axis, varName, minimum, maximum, numSteps, label=None, fig=None):
+        original = self.get_variable_value(varName)
+        values = []
+        moments = []
+        highest = minimum
+        lowest = maximum
+        
+        if fig == None:
+            fig = plt.figure().add_subplot()
+            fig.set_xlabel(varName)
+            if axis == 0:
+                fig.set_ylabel("Pitch Moment - $Nm$")
+            if axis == 1:
+                fig.set_ylabel("Roll Moment - $Nm$")
+            if axis == 2:
+                fig.set_ylabel("Yaw Moment - $Nm$")
+        
+        for i in range(0, numSteps):
+            val = minimum + (maximum - minimum) * i / (numSteps-1)
+            self.set_variable(varName, str(val))
+            M = self.get_moment()
+            
+            if M != None:
+                values.append(val)
+                moments.append(self.get_moment()[axis])
+                if val < lowest:
+                    lowest = val
+                if val > highest:
+                    highest = val
+
+        fig.plot([lowest, highest], [0, 0], color="black")
+        fig.scatter(values, moments, label=label, marker=".")
+        
+        if label != None:
+            fig.legend()
+        plt.show(block=False)
+        
+        self.set_variable(varName, original)
+        
+
+    def graph_pitch_moment_velocity(self, minimum, maximum, numSteps, label=None, fig=None):
+        self.compile().graph_pitch_moment_velocity(minimum, maximum, numSteps, self.pathAngle, self.acc, label=label, fig=fig)
             
             
             
@@ -1220,8 +1263,8 @@ if __name__ == "__main__":
     
     # xfoil in multiprocessing:
 
-    reynoldsList = get_already_calculated_reynolds("NACA4412", 0.8, 0.5, 0, 0)
-    bulk_run_xfoil("NACA4412", 0.8, 0.5, [-30, -20, -10, 10, 20, 30], reynoldsList, [0, 0.1])
+    #reynoldsList = get_already_calculated_reynolds("NACA4412", 0.8, 0.5, 0, 0)
+    #bulk_run_xfoil("NACA4412", 0.8, 0.5, [-30, -20, -10, 10, 20, 30], reynoldsList, [0, 0.1])
 
 
 
@@ -1238,7 +1281,7 @@ if __name__ == "__main__":
 
     dynamic.airspeed = 10
     dynamic.acc = 1
-    dynamic.pathAngle = 10
+    dynamic.pathAngle = 0
     print("Optimal tail trim angle:", dynamic.optimize_variable_for_moment("trim", 0, 0))
 
 
@@ -1248,6 +1291,15 @@ if __name__ == "__main__":
 
 
 
+    # moment - variable graph test:
+    for v in [8, 10, 12]:
+        dynamic.airspeed = v
+        dynamic.graph_moment_variable(0, "elevator", -30, 30, 10, label="Airspeed = " + str(v) + "$ms^{-1}$")
+
+    dynamic.airspeed = 10
+    plt.pause(5)
+    
+
     # moment - velocity graph test:
 
     fig = plt.figure().add_subplot()
@@ -1256,7 +1308,7 @@ if __name__ == "__main__":
 
     for p in [-30, -20, -10, 0, 10, 20, 30]:
         dynamic.set_variable("elevator", str(p))
-        dynamic.compile().graph_x_moment_velocity(0, 30, 100, 0, 0, "elevator = " + str(p) + "°", fig)
+        dynamic.graph_pitch_moment_velocity(0, 30, 50, label="elevator = " + str(p) + "°", fig=fig)
 
 
 
