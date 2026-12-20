@@ -454,19 +454,29 @@ def str_to_bool(s):
     return False
 
 def evaluate(string, variables=None):
-    if variables != None:
-        changed = True
-        count = 0
-        while changed:
-            changed = False
-            for var in variables:
-                count += 1
-                if var[0] in string:
-                    string = string.replace(var[0], var[1])
-                    changed = True
-                if count > 50:
-                    print("ERROR: recustive variables")
-                    return 0
+    if variables == None:
+        variables = []
+
+    piDefined = False
+    for var in variables:
+        if var[0] == "pi":
+            piDefined = True
+    
+    if not piDefined:
+        variables.append(["pi", str(math.pi)])
+    
+    changed = True
+    count = 0
+    while changed:
+        changed = False
+        for var in variables:
+            count += 1
+            if var[0] in string:
+                string = string.replace(var[0], var[1])
+                changed = True
+            if count > 50:
+                print("ERROR: recustive variables")
+                return 0
     
     if " " in string:
         string = string.replace(" ", "")
@@ -504,7 +514,8 @@ def evaluate(string, variables=None):
         loc = -1
         addsub = 1 # 1 for addition, -1 for subtraction
         if "+" in string:
-            loc = string.rfind("+")
+            if string.rfind("+") > loc:
+                loc = string.rfind("+")
         if "-" in string:
             if string.rfind("-") > loc:
                 addsub = -1
@@ -516,8 +527,9 @@ def evaluate(string, variables=None):
         loc = -1
         operator = ""
         if "*" in string:
-            loc = string.rfind("*")
-            operator = "*"
+            if string.rfind("*") > loc:
+                loc = string.rfind("*")
+                operator = "*"
         if "/" in string:
             if string.rfind("/") > loc:
                 operator = "/"
@@ -532,6 +544,30 @@ def evaluate(string, variables=None):
         elif operator == "*":
             return evaluate(string[0:loc]) * evaluate(string[loc+1:])
         return evaluate(string[0:loc]) % evaluate(string[loc+1:])
+
+    elif "sin" in string or "cos" in string or "tan" in string or "log" in string or "ln" in string or "rad" in string or "deg" in string:
+        loc = -1
+        operator = ""
+        for op in ["sin", "cos", "tan", "log", "ln", "rad", "deg"]:
+            if op in string:
+                if string.rfind(op) > loc:
+                    loc = string.rfind(op)
+                    operator = op
+
+        if operator == "sin":
+            return evaluate(string[0:loc] + str(math.sin(evaluate(string[loc+3:]))))
+        if operator == "cos":
+            return evaluate(string[0:loc] + str(math.cos(evaluate(string[loc+3:]))))
+        if operator == "tan":
+            return evaluate(string[0:loc] + str(math.tan(evaluate(string[loc+3:]))))
+        if operator == "log":
+            return evaluate(string[0:loc] + str(math.log(evaluate(string[loc+3:])), 10))
+        if operator == "ln":
+            return evaluate(string[0:loc] + str(math.log(evaluate(string[loc+2:])), math.e))
+        if operator == "rad":
+            return evaluate(string[0:loc] + str(math.radians(evaluate(string[loc+3:]))))
+        if operator == "deg":
+            return evaluate(string[0:loc] + str(math.degrees(evaluate(string[loc+3:]))))
 
     elif "^" in string:
         loc = string.find("^")
@@ -697,14 +733,27 @@ class MassElement:
         self.weight = [x, y, z]
     
     def display(self, parentModel):
-        weight = self.weight
         x, y, z = self.position
         parentModel.model_diagram.scatter(x, y, z, marker='o', s=20, color="black")
-        wx, wy, wz = scale_vector(weight, ARROW_SIZE_MULTIPLIER)
+        wx, wy, wz = scale_vector(self.weight, ARROW_SIZE_MULTIPLIER)
         parentModel.model_diagram.quiver(x, y, z, wx, wy, wz, color="black", arrow_length_ratio=0.05, clip_on=False)
 
     def resultant_moment(self, cg):
         return moment_from_force(self.weight, cg, self.position)
+
+class ThrustElement:
+    def __init__(self, x, y, z, Fx, Fy, Fz):
+        self.position = [x, y, z]
+        self.force = [Fx, Fy, Fz]
+
+    def resultant_moment(self, cg):
+        return moment_from_force(self.force, cg, self.position)
+
+    def display(self, parentModel):
+        x, y, z = self.position
+        parentModel.model_diagram.scatter(x, y, z, marker='o', s=20, color="brown")
+        wx, wy, wz = scale_vector(self.force, ARROW_SIZE_MULTIPLIER)
+        parentModel.model_diagram.quiver(x, y, z, wx, wy, wz, color="brown", arrow_length_ratio=0.05, clip_on=False)
 
 
 class StaticModel:
@@ -718,6 +767,7 @@ class StaticModel:
         
         self.aeroElements = []
         self.massElements = []
+        self.thrustElements = []
         self.clear_model_diagram()
         self.pitch = 0
         self.roll = 0
@@ -778,6 +828,13 @@ class StaticModel:
             plt.show(block=False)
             self.model_diagram_fig.canvas.flush_events()
 
+    def display_thrusts(self, immediate=True):
+        for element in self.thrustElements:
+            element.display(self)
+        if immediate:
+            plt.show(block=False)
+            self.model_diagram_fig.canvas.flush_events()
+
     def display_resultants(self, immediate=True):
         x, y, z = self.cg
         u, v, w = self.force
@@ -794,6 +851,7 @@ class StaticModel:
         self.clear_model_diagram()
         self.display_airfoils(False)
         self.display_weights(False)
+        self.display_thrusts(False)
         self.display_resultants()
         self.update_pfd()
 
@@ -861,6 +919,8 @@ class StaticModel:
             self.moment = add_vectors(self.moment, element.resultant_moment(self.cg))
         for element in self.massElements:
             self.moment = add_vectors(self.moment, element.resultant_moment(self.cg))
+        for element in self.thrustElements:
+            self.moment = add_vectors(self.moment, element.resultant_moment(self.cg))
 
     def update_resultant_force(self):
         self.force = [0, 0, 0]
@@ -868,6 +928,8 @@ class StaticModel:
             self.force = add_vectors(self.force, element.resultant_force())
         for element in self.massElements:
             self.force = add_vectors(self.force, element.weight)
+        for element in self.thrustElements:
+            self.force = add_vectors(self.force, element.force)
 
     def update_everything(self, AoA, airspeed, pathAngle):
         self.update_xfoil_data(airspeed)
@@ -1047,12 +1109,41 @@ class DynamicMass:
         Iyz = evaluate(self.Iyz, variables)
         mass = evaluate(self.mass, variables)
         return MassElement(mass, x, y, z, Ixx, Iyy, Izz, Ixy, Ixz, Iyz)
+
+class DynamicMotor:
+    def __init__(self, x, y, z, Fx, Fy, Fz, maxThrust):
+        self.x = x
+        self.y = y
+        self.z = z
+        self.Fx = Fx
+        self.Fy = Fy
+        self.Fz = Fz
+        self.maxThrust = maxThrust
+
+    def compile(self, variables):
+        x = evaluate(self.x, variables)
+        y = evaluate(self.y, variables)
+        z = evaluate(self.z, variables)
+        Fx = evaluate(self.Fx, variables)
+        Fy = evaluate(self.Fy, variables)
+        Fz = evaluate(self.Fz, variables)
+
+        if self.maxThrust != None:
+            mag = math.sqrt(Fx**2 + Fy**2 + Fz**2)
+            maxThrust = evaluate(self.maxThrust, variables)
+            if mag > maxThrust:
+                Fx = Fx * maxThrust / mag
+                Fy = Fy * maxThrust / mag
+                Fz = Fz * maxThrust / mag
+        
+        return ThrustElement(x, y, z, Fx, Fy, Fz)
         
 class DynamicModel:
     def __init__(self):
         self.variables = []
         self.wings = []
         self.masses = []
+        self.motors = []
         self.fig = None
         self.roll = 0
         self.pitch = 0
@@ -1173,6 +1264,38 @@ class DynamicModel:
                             Iyz = line[1]
 
                 self.masses.append(DynamicMass(mass, x, y, z, Ixx, Iyy, Izz, Ixy, Ixz, Iyz))
+
+            elif chunkType == "motor":
+                mass = "0"
+                x = "0"
+                y = "0"
+                z = "0"
+                Fx = "0"
+                Fy = "0"
+                Fz = "0"
+                maxThrust = None
+                for line in chunk:
+                    if "=" in line:
+                        line = line.split("=")
+                        line[0] = line[0].strip().lower()
+                        line[1] = line[1].strip()
+                        if line[0] == "mass":
+                            mass = line[1]
+                        if line[0] == "position":
+                            x, y, z = line[1].split(",")
+                            x = x.strip()
+                            y = y.strip()
+                            z = z.strip()
+                        if line[0] == "fx":
+                            Fx = line[1]
+                        if line[0] == "fy":
+                            Fy = line[1]
+                        if line[0] == "fz":
+                            Fz = line[1]
+                        if line[0] == "max":
+                            maxThrust = line[1]
+
+                self.motors.append(DynamicMotor(x, y, z, Fx, Fy, Fz, maxThrust))
                 
                 
 
@@ -1183,6 +1306,8 @@ class DynamicModel:
             static.aeroElements.extend(wing.compile(self.variables))
         for mass in self.masses:
             static.massElements.append(mass.compile(self.variables))
+        for motor in self.motors:
+            static.thrustElements.append(motor.compile(self.variables))
 
         static.pitch = self.pitch
         static.roll = self.roll
@@ -1336,6 +1461,9 @@ class DynamicModel:
             
 if __name__ == "__main__":
     multiprocessing.set_start_method('spawn')
+
+    #import sys
+    #sys.exit()
 
     
     # xfoil in multiprocessing:
