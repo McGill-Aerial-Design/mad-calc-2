@@ -69,6 +69,7 @@ def poll_stdin():
         pfd.rollAngle(float(data[1]))
         pfd.kias(float(data[2]))
         pfd.altitude(float(data[3]))
+        pfd.slip(float(data[4]))
 
         # maybe add more display parameters here later
 
@@ -85,9 +86,9 @@ if __name__ == "__main__":
         text=True
     )
 
-def update_pfd(pitch, roll, airspeed, altitude):
+def update_pfd(pitch, roll, airspeed, altitude, sideslip):
     if pfd_proc.poll() is None:
-        msg = str(pitch) + "," + str(roll) + "," + str(airspeed) + "," + str(altitude) + "\n"
+        msg = str(pitch) + "," + str(roll) + "," + str(airspeed) + "," + str(altitude) + "," + str(-sideslip) + "\n"
         pfd_proc.stdin.write(msg)
         pfd_proc.stdin.flush()
 
@@ -692,9 +693,8 @@ class MassElement:
 
     def update_weight(self, pitch, roll):
         x, z = rotate_point(0, -9.81 * self.mass, pitch)
-        x, y1 = rotate_point(x, 0, -roll)
-        z, y2 = rotate_point(z, 0, -roll)
-        self.weight = [x, y1 + y2, z]
+        z, y = rotate_point(z, 0, -roll)
+        self.weight = [x, y, z]
     
     def display(self, parentModel):
         weight = self.weight
@@ -817,13 +817,17 @@ class StaticModel:
         for element in self.aeroElements:
             element.update_xfoil_data(airspeed)
 
+    def rolled_incidence(self, i):
+        # difference between pitch and glide path, accounting for roll
+        return math.degrees(math.atan(math.tan(math.radians(i)) * math.cos(math.radians(self.roll))))
+
     def update_forces(self, incidence, airspeed, pathAngle):
+        self.pitch = pathAngle + self.rolled_incidence(incidence)
+        
         for element in self.aeroElements:
             element.update_forces(incidence, airspeed)
         for element in self.massElements:
-            element.update_weight(pathAngle + incidence, self.roll)
-
-        self.pitch = pathAngle + incidence
+            element.update_weight(self.pitch, self.roll)
 
     def update_cg(self):
         cg = [0, 0, 0]
@@ -878,6 +882,9 @@ class StaticModel:
                 return True
         return False
 
+    def up_force(self): # earth frame of reference
+        return rotate_point(self.force[1], self.force[2], -self.roll)[1]
+
     def solve_AoA(self, airspeed, pathAngle, acc, tolerance=0.01, fixPitch = False):
         # will fail if stalled when aircraft incidence is 0
         # but it would be a really funky design if it was stalled then but not at other angles
@@ -890,10 +897,10 @@ class StaticModel:
         a1 = 0
         a2 = 0
         
-        while self.force[2] > self.mass * acc:
+        while self.up_force() > self.mass * acc:
             a2 = a1
             a1 -= 1
-            if fixPitch: self.update_forces(a1, airspeed, pathAngle - a1)
+            if fixPitch: self.update_forces(a1, airspeed, pathAngle - self.rolled_incidence(a1))
             else: self.update_forces(a1, airspeed, pathAngle)
             self.update_resultant_force()
             if self.is_stalled():
@@ -902,10 +909,10 @@ class StaticModel:
         self.update_forces(0, airspeed, pathAngle)
         self.update_resultant_force()
         
-        while self.force[2] < self.mass * acc:
+        while self.up_force() < self.mass * acc:
             a1 = a2
             a2 += 1
-            if fixPitch: self.update_forces(a2, airspeed, pathAngle - a2)
+            if fixPitch: self.update_forces(a2, airspeed, pathAngle - self.rolled_incidence(a2))
             else: self.update_forces(a2, airspeed, pathAngle)
             self.update_resultant_force()
             if self.is_stalled():
@@ -914,13 +921,13 @@ class StaticModel:
         while a2 - a1 > tolerance:
             #self.redraw_model_diagram()
             c = (a1 + a2) / 2
-            if fixPitch: self.update_forces(c, airspeed, pathAngle - c)
+            if fixPitch: self.update_forces(c, airspeed, pathAngle - self.rolled_incidence(c))
             else: self.update_forces(c, airspeed, pathAngle)
             self.update_resultant_force()
 
-            if self.force == self.mass * acc:
+            if self.up_force() == self.mass * acc:
                 return c
-            elif self.force[2] > self.mass * acc:
+            elif self.up_force() > self.mass * acc:
                 a2 = c
             else:
                 a1 = c
@@ -961,7 +968,7 @@ class StaticModel:
         plt.show(block=False)
 
     def update_pfd(self):
-        update_pfd(self.pitch, self.roll, self.airspeed, self.altitude)
+        update_pfd(self.pitch, self.roll, self.airspeed, self.altitude, self.force[1] / self.mass / 4)
         """
         pfd.pitchAngle(self.pitch)
         pfd.rollAngle(self.roll)
@@ -1152,17 +1159,17 @@ class DynamicModel:
                             x = x.strip()
                             y = y.strip()
                             z = z.strip()
-                        if line[0] == "Ixx":
+                        if line[0] == "ixx":
                             Ixx = line[1]
-                        if line[0] == "Iyy":
+                        if line[0] == "iyy":
                             Iyy = line[1]
-                        if line[0] == "Izz":
+                        if line[0] == "izz":
                             Izz = line[1]
-                        if line[0] == "Ixy":
+                        if line[0] == "ixy":
                             Ixy = line[1]
-                        if line[0] == "Ixz":
+                        if line[0] == "ixz":
                             Ixz = line[1]
-                        if line[0] == "Iyz":
+                        if line[0] == "iyz":
                             Iyz = line[1]
 
                 self.masses.append(DynamicMass(mass, x, y, z, Ixx, Iyy, Izz, Ixy, Ixz, Iyz))
@@ -1181,6 +1188,7 @@ class DynamicModel:
         static.roll = self.roll
         static.airspeed = self.airspeed
         static.altitude = self.altitude
+        static.update_cg()
         return static
 
     def get_variable_value(self, varName):
@@ -1384,16 +1392,47 @@ if __name__ == "__main__":
         dynamic.set_variable("elevator", str(p))
         dynamic.graph_pitch_moment_velocity(0, 30, 50, label="elevator = " + str(p) + "°", fig=fig)
 
+    
+
+    # checking weight vector roll correction is correct
+    
+    for angle in range(-90, 90):
+        test.roll = angle
+        test.update_forces(0, 0, 30)
+        test.redraw_model_diagram()
+        w = test.massElements[0].weight
+        print(math.sqrt(w[0]**2 + w[1]**2 + w[2]**2))
+    
     """
 
+    
     # acceleration & AoA convergence tests:
     airspeed = 10
-    test.roll = 60
 
+    """
     for acc in range(0, 20):
         print("target a =", acc, "m/s^2\tAoA =", test.solve_AoA(airspeed, 0, acc, fixPitch = False), "°\ta =", round(test.force[2]/test.mass, 5), "m/s^2")
         test.redraw_model_diagram()
         if test.is_stalled():
             break
 
-    pfd_proc.terminate()
+    print()
+    print()
+
+    """
+
+    
+    for roll in range(0, 90):
+        test.roll = roll
+        print("roll angle =", roll, "\tAoA =", test.solve_AoA(airspeed, 0, 0, fixPitch = False))
+        test.redraw_model_diagram()
+        if test.is_stalled():
+            break
+        
+    for roll in range(0, -90, -1):
+        test.roll = roll
+        print("roll angle =", roll, "\tAoA =", test.solve_AoA(airspeed, 0, 0, fixPitch = False))
+        test.redraw_model_diagram()
+        if test.is_stalled():
+            break
+    
