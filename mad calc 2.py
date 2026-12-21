@@ -905,6 +905,9 @@ class StaticModel:
         # difference between pitch and glide path, accounting for roll
         return math.degrees(math.atan(math.tan(math.radians(i)) * math.cos(math.radians(self.roll))))
 
+    def unrolled_incidence(self, i):
+        return math.degrees(math.atan(math.tan(math.radians(i)) / math.cos(math.radians(self.roll))))
+
     def update_forces(self, incidence, airspeed, pathAngle):
         self.pitch = pathAngle + self.rolled_incidence(incidence)
         
@@ -1354,7 +1357,10 @@ class DynamicModel:
                 return
         self.variables.append([varName, str(val)])
 
-    def get_moment(self):
+    def get_moment(self, currentState=False):
+        if currentState:
+            return self.get_moment_current_state()
+        
         static = self.compile()
         success = True
         if self.fixPitch:
@@ -1364,6 +1370,11 @@ class DynamicModel:
         static.update_moment()
         if success == None:
             return None
+        return static.moment
+
+    def get_moment_current_state(self):
+        static = self.compile()
+        static.update_everything(static.unrolled_incidence(self.pitch - self.pathAngle), self.airspeed, self.pathAngle)
         return static.moment
 
     def optimize_variable_for_moment(self, varName, desiredMoment, momentAxis, tolerance = 0.001):
@@ -1439,7 +1450,7 @@ class DynamicModel:
         self.set_variable(varName, (v0 + v1) / 2)
         return (v0 + v1) / 2
 
-    def graph_moment_variable(self, axis, varName, minimum, maximum, numSteps, label=None, fig=None):
+    def graph_moment_variable(self, axis, varName, minimum, maximum, numSteps, label=None, fig=None, currentState=False):
         original = self.get_variable_value(varName)
         values = []
         moments = []
@@ -1459,11 +1470,11 @@ class DynamicModel:
         for i in range(0, numSteps):
             val = minimum + (maximum - minimum) * i / (numSteps-1)
             self.set_variable(varName, str(val))
-            M = self.get_moment()
+            M = self.get_moment(currentState=currentState)
             
             if M != None:
                 values.append(val)
-                moments.append(self.get_moment()[axis])
+                moments.append(M[axis])
                 if val < lowest:
                     lowest = val
                 if val > highest:
@@ -1546,18 +1557,8 @@ if __name__ == "__main__":
         dynamic.set_variable("elevator", str(p))
         dynamic.graph_pitch_moment_velocity(0, 30, 50, label="elevator = " + str(p) + "°", fig=fig)
 
-    
-
-    # checking weight vector roll correction is correct
-    
-    for angle in range(-90, 90):
-        test.roll = angle
-        test.update_forces(0, 0, 30)
-        test.redraw_model_diagram()
-        w = test.massElements[0].weight
-        print(math.sqrt(w[0]**2 + w[1]**2 + w[2]**2))
-    
     """
+
 
     
     # acceleration & AoA convergence tests:
@@ -1573,8 +1574,6 @@ if __name__ == "__main__":
     print()
     print()
 
-    """
-
     
     for roll in range(0, 90):
         test.roll = roll
@@ -1589,4 +1588,22 @@ if __name__ == "__main__":
         test.redraw_model_diagram()
         if test.is_stalled():
             break
+
+    """
+
+    for ang in range(0, 91, 10):
+        dynamic.set_variable("rotorAngle", str(ang))
+        stat = dynamic.compile()
+        stat.update_everything(0, 10, 0)
+        stat.redraw_model_diagram()
+
+    dynamic.set_variable("rotorAngle", "0")
+    stat = dynamic.compile()
+    stat.solve_AoA(dynamic.airspeed, dynamic.pathAngle, dynamic.acc)
+    dynamic.pitch = stat.pitch
+    
+    dynamic.graph_moment_variable(0, "rotorAngle", 0, 90, 10, currentState=True)
+    dynamic.graph_moment_variable(1, "rotorAngle", 0, 90, 10, currentState=True)
+    dynamic.graph_moment_variable(2, "rotorAngle", 0, 90, 10, currentState=True)
+    
     
