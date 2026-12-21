@@ -420,6 +420,32 @@ def get_xfoil_data(name, flapx, flapy, flapang, reynolds, mach, availableAngles=
     return interpolate_xfoil(data1, data2, ratio)
 
 
+def get_angular_acceleration(moment, Ixx, Iyy, Izz, Ixy, Ixz, Iyz, pitchRate, rollRate, yawRate):
+    wx = -rollRate
+    xy = pitchRate
+    xz = -yawRate
+    Lx =  Ixx * wx - Ixy * wy - Ixz * wz
+    Ly = -Ixy * wx + Iyy * wy - Iyz * wz
+    Lz = -Ixz * wx - Iyz * wy + Izz * wz
+    tauX = -moment[1] + Ly * wz - Lz * wy
+    tauY =  moment[0] + Lz * wx - Lx * wz
+    tauZ = -moment[2] + Lx * wy - Ly * wx
+    det = Ixx * (Iyy*Izz - Iyz**2) - Ixy * (Ixy*Izz + Ixz*Iyz) - Ixz * (Ixy*Iyz + Ixz * Iyy)
+
+    #inverse matrix:
+    a = (Iyy*Izz - Iyz**2) / det
+    b = (Ixy*Izz + Ixz*Iyz) / det
+    c = (Ixy*Iyz + Iyy*Ixz) / det
+    e = (Ixx*Izz - Ixz**2) / det
+    f = (Ixx*Iyz + Iyy*Ixz) / det
+    i = (Ixx*Iyy - Ixy**2) / det
+    
+    x = a*tauX + b*tauY + c*tauZ
+    y = b*tauX + e*tauY + f*tauZ
+    z = c*tauX + f*tauY + i*tauZ
+
+    return [y, -x, -z]
+
 def moment_from_force(f, cg, origin):
     arm = add_vectors(origin, scale_vector(cg, -1))
     moment = [0, 0, 0]
