@@ -1,0 +1,176 @@
+variables {
+  wingLength = 0.75
+  chord = 0.5
+  wingIncidence = 4
+  trim = -2
+  rotorAngle = 0
+  thrust = 5
+  flapSetting = 0     # 0 to 1
+  aileronSetting = 0  # -1 to 1
+  elevatorSetting = 0 # -1 to 1
+}
+
+wing {
+  # right wing inner
+  profile = NACA4412
+  span = wingLength * 0.1
+  chord = chord
+  twist = wingIncidence
+  reflect = False
+  inverted = False
+  numElements = 2
+  position = 0, 0.2, 0
+}
+
+wing {
+  # left wing inner
+  profile = NACA4412
+  span = wingLength * 0.1
+  chord = chord
+  twist = wingIncidence
+  reflect = True
+  inverted = False
+  numElements = 2
+  position = 0, -0.2, 0
+}
+
+wing {
+  # right wing flap
+  profile = NACA4412
+  flapHinge = 0.8, 0.5
+  flapang = -flapSetting*30
+  span = wingLength * 0.5
+  chord = chord
+  twist = wingIncidence
+  reflect = False
+  inverted = False
+  numElements = 6
+  position = 0, 0.2 + wingLength * 0.1, 0
+}
+
+wing {
+  # left wing flap
+  profile = NACA4412
+  flapHinge = 0.8, 0.5
+  flapang = -flapSetting*30
+  span = wingLength * 0.5
+  chord = chord
+  twist = wingIncidence
+  reflect = True
+  inverted = False
+  numElements = 6
+  position = 0, -0.2 - wingLength * 0.1, 0
+}
+
+wing {
+  # right wing midsection
+  profile = NACA4412
+  span = wingLength * 0.1
+  chord = chord
+  twist = wingIncidence
+  reflect = False
+  inverted = False
+  numElements = 2
+  position = 0, 0.2 + wingLength * 0.6, 0
+}
+
+wing {
+  # left wing midsection
+  profile = NACA4412
+  span = wingLength * 0.1
+  chord = chord
+  twist = wingIncidence
+  reflect = True
+  inverted = False
+  numElements = 2
+  position = 0, -0.2 - wingLength * 0.6, 0
+}
+
+wing {
+  # right wing aileron
+  profile = NACA4412
+  flapHinge = 0.8, 0.5
+  flapang = aileronSetting*30
+  span = wingLength * 0.3
+  chord = chord
+  twist = wingIncidence
+  reflect = False
+  inverted = False
+  numElements = 4
+  position = 0, 0.2 + wingLength * 0.7, 0
+}
+
+wing {
+  # left wing aileron
+  profile = NACA4412
+  flapHinge = 0.8, 0.5
+  flapang = -aileronSetting*30
+  span = wingLength * 0.3
+  chord = chord
+  twist = wingIncidence
+  reflect = True
+  inverted = False
+  numElements = 4
+  position = 0, -0.2 - wingLength * 0.7, 0
+}
+
+
+wing {
+  # right stablizer
+  profile = NACA4412
+  flapHinge = 0.8, 0.5
+  flapang = -elevatorSetting * 30
+  span = wingLength / 3
+  chord = 0.3
+  twist = trim
+  reflect = False
+  inverted = True
+  numElements = 15
+  position = 1, 0.1, 0
+}
+
+wing {
+  # left stablizer
+  profile = NACA4412
+  flapHinge = 0.8, 0.5
+  flapang = -elevatorSetting * 30
+  span = wingLength / 3
+  chord = 0.3
+  twist = trim
+  reflect = True
+  inverted = True
+  numElements = 15
+  position = 1, -0.1, 0
+}
+
+mass {
+  mass = 1
+  position = 0.1, wingLength/2, 0
+  Ixx = 1
+  Iyy = 1
+  Izz = 1
+}
+
+mass {
+  mass = 1
+  position = 0.1, -wingLength/2, 0
+  Ixx = 1
+  Iyy = 1
+  Izz = 1
+}
+
+motor {
+  # right tiltrotor
+  position = 0, wingLength/2, 0
+  Fx = -thrust * cos(rad rotorAngle)
+  Fz = thrust * sin(rad rotorAngle)
+  max = 10
+}
+
+motor {
+  # left tiltrotor
+  position = 0, -wingLength/2, 0
+  Fx = -thrust * cos(rad rotorAngle)
+  Fz = thrust * sin(rad rotorAngle)
+  max = 10
+}

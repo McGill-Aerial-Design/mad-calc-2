@@ -5,6 +5,8 @@ variables {
   twist = 5
   elevator = 0
   trim = -2
+  rotorAngle = 0
+  thrust = 10
 }
 
 wing {
@@ -43,7 +45,7 @@ wing {
   # right stablizer
   profile = NACA4412
   flapHinge = 0.8, 0.5
-  flapang = elevator
+  flapang = -elevator
   span = span/6
   chord = 0.3-0.1*y
   dihedral = 0
@@ -59,7 +61,7 @@ wing {
   # left stablizer
   profile = NACA4412
   flapHinge = 0.8, 0.5
-  flapang = elevator
+  flapang = -elevator
   span = span/6
   chord = 0.3-0.1*y
   dihedral = 0
@@ -74,11 +76,30 @@ wing {
 mass {
   mass = 1
   position = 0.1, span/4, 0
+  Ixx = 1
+  Iyy = 1
+  Izz = 1
 }
 
 mass {
   mass = 1
   position = 0.1, -span/4, 0
+  Ixx = 1
+  Iyy = 1
+  Izz = 1
 }
 
+motor {
+  # right tiltrotor
+  position = 0, span/2, 0
+  Fx = -thrust * cos(rad rotorAngle)
+  Fz = thrust * sin(rad rotorAngle)
+}
 
+motor {
+  # left tiltrotor
+  position = 0, -span/2, 0
+  Fx = -thrust * cos(rad rotorAngle)
+  Fz = thrust * sin(rad rotorAngle)
+  max = 1
+}
