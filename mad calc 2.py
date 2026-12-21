@@ -209,7 +209,7 @@ def get_available_flapangles(name, flapx, flapy): # returns list of angles for w
 
 def choose_interpol_flap_angles(flapang, availableAngles):
     if len(availableAngles) == 0:
-        print("ERROR: No coordinate file available for '", self.name, "'")
+        print("ERROR: No coordinate file available")
         return [None, None]
 
     if flapang in availableAngles:
@@ -259,6 +259,9 @@ def bulk_run_xfoil(name, flapx, flapy, flapangs, reynoldsList, machs):
 
 
 def interpolate_xfoil(data1, data2, ratio):
+    if data1 == None or data2 == None:
+        return None
+    
     xfoilData = []
     i = 0
     j = 0
@@ -342,6 +345,8 @@ def get_already_calculated_reynolds(name, flapx, flapy, flapang, mach):
 
 
 def get_xfoil_data_no_flap_interpolation(name, flapx, flapy, flapang, reynolds, mach):  # interpolates between reynolds numbers if within tolerance
+    if reynolds == 0:
+        return None
     available = get_already_calculated_reynolds(name, flapx, flapy, flapang, mach)
     if available == []:
         return get_xfoil_data_no_interpolation(name, flapx, flapy, flapang, reynolds, mach)
@@ -624,7 +629,7 @@ class AeroElement:
 
     def nearest_flap_angle(self):
         if self.interpolFlapAngles == [None, None]:
-            self.interpolFlapAngles = self.chooseInterpolFlapAngles()
+            print("ERROR: no flap angle for airfoil '", self.name + "'")
         if abs(self.interpolFlapAngles[1] - self.flapang) < abs(self.interpolFlapAngles[0] - self.flapang):
             return self.interpolFlapAngles[1]
         return self.interpolFlapAngles[0]
@@ -760,7 +765,7 @@ class MassElement:
     
     def display(self, parentModel):
         x, y, z = self.position
-        parentModel.model_diagram.scatter(x, y, z, marker='o', s=20, color="black")
+        parentModel.model_diagram.scatter(x, y, z, marker='o', s=40, color="black")
         wx, wy, wz = scale_vector(self.weight, ARROW_SIZE_MULTIPLIER)
         parentModel.model_diagram.quiver(x, y, z, wx, wy, wz, color="black", arrow_length_ratio=0.05, clip_on=False)
 
@@ -777,7 +782,7 @@ class ThrustElement:
 
     def display(self, parentModel):
         x, y, z = self.position
-        parentModel.model_diagram.scatter(x, y, z, marker='o', s=20, color="brown")
+        parentModel.model_diagram.scatter(x, y, z, marker='o', s=40, color="brown")
         wx, wy, wz = scale_vector(self.force, ARROW_SIZE_MULTIPLIER)
         parentModel.model_diagram.quiver(x, y, z, wx, wy, wz, color="brown", arrow_length_ratio=0.05, clip_on=False)
 
@@ -797,6 +802,7 @@ class StaticModel:
         self.clear_model_diagram()
         self.pitch = 0
         self.roll = 0
+        self.yaw = 0
         self.cg = [0, 0, 0]
         self.mass = 0
         self.force = [0, 0, 0]
@@ -809,6 +815,10 @@ class StaticModel:
         self.Ixy = 0
         self.Ixz = 0
         self.Iyz = 0
+        self.acc = 0
+        self.pitchRate = 0
+        self.rollRate = 0
+        self.yawRate = 0
 
     def get_fig(self):
         return [self.model_diagram_fig, self.model_diagram]
@@ -865,8 +875,8 @@ class StaticModel:
         x, y, z = self.cg
         u, v, w = self.force
         self.model_diagram.scatter(x, y, z, marker='o', s=100, color="purple")
-        self.model_diagram.quiver(x, y, z, u * ARROW_SIZE_MULTIPLIER, 0, 0, color="red", arrow_length_ratio=0.05, clip_on=False)
-        self.model_diagram.quiver(x, y, z, 0, v * ARROW_SIZE_MULTIPLIER, 0, color="red", arrow_length_ratio=0.05, clip_on=False)
+        self.model_diagram.quiver(x, y, z, u * ARROW_SIZE_MULTIPLIER, 0, 0, color="purple", arrow_length_ratio=0.05, clip_on=False)
+        self.model_diagram.quiver(x, y, z, 0, v * ARROW_SIZE_MULTIPLIER, 0, color="purple", arrow_length_ratio=0.05, clip_on=False)
         self.model_diagram.quiver(x, y, z, 0, 0, w * ARROW_SIZE_MULTIPLIER, color="purple", arrow_length_ratio=0.05, clip_on=False)
         
         if immediate:
@@ -1091,7 +1101,7 @@ class DynamicWing:
         numElements = int(evaluate(self.numElements))
         span = evaluate(self.span, variables)
         for i in range(0, numElements):
-            dy = i * span / numElements
+            dy = (i+0.5) * span / numElements
             var = variables.copy()
             var.append(["y", str(dy)])
             if self.reflect:
@@ -1176,11 +1186,28 @@ class DynamicModel:
         self.fig = None
         self.roll = 0
         self.pitch = 0
+        self.yaw = 0 # properly dealing with yaw will be done later
         self.pathAngle = 0
         self.fixPitch = False
         self.acc = 0
         self.airspeed = 0
         self.altitude = 0
+        self.pitchRate = 0
+        self.rollRate = 0
+        self.yawRate = 0
+
+    def update_state_from(self, other):
+        self.pathAngle = other.pathAngle
+        self.pitch = other.pitch
+        self.roll = other.roll
+        self.yaw = other.yaw
+        self.acc = other.acc
+        self.airspeed = other.airspeed
+        self.altitude = other.altitude
+        self.pitchRate = other.pitchRate
+        self.rollRate = other.rollRate
+        self.yawRate = other.yawRate
+        
 
     def load_madm2(self, path):
         file = open(path, "r")
@@ -1488,7 +1515,11 @@ class DynamicModel:
         plt.show(block=False)
         
         self.set_variable(varName, original)
-        
+
+    def quick_draw(self):
+        static = self.compile()
+        static.update_everything(static.unrolled_incidence(self.pitch - self.pathAngle), self.airspeed, self.pathAngle)
+        static.redraw_model_diagram()
 
     def graph_pitch_moment_velocity(self, minimum, maximum, numSteps, label=None, fig=None):
         self.compile().graph_pitch_moment_velocity(minimum, maximum, numSteps, self.pathAngle, self.acc, label=label, fig=fig)
@@ -1515,21 +1546,94 @@ if __name__ == "__main__":
     # testing plots:
 
     dynamic = DynamicModel()
-    dynamic.load_madm2("models/test.madm2")
-
-
+    dynamic.load_madm2("models/simple tilt.madm2")
 
     # trim optimization test
 
     dynamic.airspeed = 10
-    dynamic.acc = 1
+    dynamic.acc = 0
     dynamic.pathAngle = 0
     print("Optimal tail trim angle:", dynamic.optimize_variable_for_moment("trim", 0, 0))
 
 
-    test = dynamic.compile()
-    test.clear_model_diagram()
-    test.display_airfoils()
+    # control surface animation test
+
+    for i in range(10):
+        dynamic.set_variable("flapSetting", "0.3")
+        dynamic.quick_draw()
+        dynamic.set_variable("flapSetting", "0.6")
+        dynamic.quick_draw()
+        dynamic.set_variable("flapSetting", "1")
+        dynamic.quick_draw()
+        dynamic.set_variable("flapSetting", "0.6")
+        dynamic.quick_draw()
+        dynamic.set_variable("flapSetting", "0.3")
+        dynamic.quick_draw()
+        dynamic.set_variable("flapSetting", "0")
+        dynamic.quick_draw()
+        
+        dynamic.set_variable("aileronSetting", "-0.3")
+        dynamic.quick_draw()
+        dynamic.set_variable("aileronSetting", "-0.6")
+        dynamic.quick_draw()
+        dynamic.set_variable("aileronSetting", "-1")
+        dynamic.quick_draw()
+        dynamic.set_variable("aileronSetting", "-0.6")
+        dynamic.quick_draw()
+        dynamic.set_variable("aileronSetting", "-0.3")
+        dynamic.quick_draw()
+        dynamic.set_variable("aileronSetting", "0")
+        dynamic.quick_draw()
+        dynamic.set_variable("aileronSetting", "0.3")
+        dynamic.quick_draw()
+        dynamic.set_variable("aileronSetting", "0.6")
+        dynamic.quick_draw()
+        dynamic.set_variable("aileronSetting", "1")
+        dynamic.quick_draw()
+        dynamic.set_variable("aileronSetting", "0.6")
+        dynamic.quick_draw()
+        dynamic.set_variable("aileronSetting", "0.3")
+        dynamic.quick_draw()
+        dynamic.set_variable("aileronSetting", "0")
+        dynamic.quick_draw()
+        
+        dynamic.set_variable("elevatorSetting", "0.3")
+        dynamic.quick_draw()
+        dynamic.set_variable("elevatorSetting", "0.6")
+        dynamic.quick_draw()
+        dynamic.set_variable("elevatorSetting", "1")
+        dynamic.quick_draw()
+        dynamic.set_variable("elevatorSetting", "0.6")
+        dynamic.quick_draw()
+        dynamic.set_variable("elevatorSetting", "0.3")
+        dynamic.quick_draw()
+        dynamic.set_variable("elevatorSetting", "0")
+        dynamic.quick_draw()
+        dynamic.set_variable("elevatorSetting", "-0.3")
+        dynamic.quick_draw()
+        dynamic.set_variable("elevatorSetting", "-0.6")
+        dynamic.quick_draw()
+        dynamic.set_variable("elevatorSetting", "-1")
+        dynamic.quick_draw()
+        dynamic.set_variable("elevatorSetting", "-0.6")
+        dynamic.quick_draw()
+        dynamic.set_variable("elevatorSetting", "-0.3")
+        dynamic.quick_draw()
+        dynamic.set_variable("elevatorSetting", "0")
+        dynamic.quick_draw()
+        
+        dynamic.set_variable("rotorAngle", "30")
+        dynamic.quick_draw()
+        dynamic.set_variable("rotorAngle", "60")
+        dynamic.quick_draw()
+        dynamic.set_variable("rotorAngle", "90")
+        dynamic.quick_draw()
+        dynamic.set_variable("rotorAngle", "60")
+        dynamic.quick_draw()
+        dynamic.set_variable("rotorAngle", "30")
+        dynamic.quick_draw()
+        dynamic.set_variable("rotorAngle", "0")
+        dynamic.quick_draw()
 
 
     """
@@ -1557,14 +1661,14 @@ if __name__ == "__main__":
         dynamic.set_variable("elevator", str(p))
         dynamic.graph_pitch_moment_velocity(0, 30, 50, label="elevator = " + str(p) + "°", fig=fig)
 
-    """
+    
 
 
     
     # acceleration & AoA convergence tests:
     airspeed = 10
 
-    """
+    
     for acc in range(0, 20):
         print("target a =", acc, "m/s^2\tAoA =", test.solve_AoA(airspeed, 0, acc, fixPitch = False), "°\ta =", round(test.force[2]/test.mass, 5), "m/s^2")
         test.redraw_model_diagram()
@@ -1589,7 +1693,7 @@ if __name__ == "__main__":
         if test.is_stalled():
             break
 
-    """
+    
 
     for ang in range(0, 91, 10):
         dynamic.set_variable("rotorAngle", str(ang))
@@ -1605,5 +1709,6 @@ if __name__ == "__main__":
     dynamic.graph_moment_variable(0, "rotorAngle", 0, 90, 10, currentState=True)
     dynamic.graph_moment_variable(1, "rotorAngle", 0, 90, 10, currentState=True)
     dynamic.graph_moment_variable(2, "rotorAngle", 0, 90, 10, currentState=True)
+    """
     
     
