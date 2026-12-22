@@ -70,6 +70,7 @@ def poll_stdin():
         pfd.kias(float(data[2]))
         pfd.altitude(float(data[3]))
         pfd.slip(float(data[4]))
+        pfd.alt_setting(float(data[5]) / 33.86389) # using this to display heading, because no hdg indicator, and don't need altimeter setting
 
         # maybe add more display parameters here later
 
@@ -86,9 +87,9 @@ if __name__ == "__main__":
         text=True
     )
 
-def update_pfd(pitch, roll, airspeed, altitude, sideslip):
+def update_pfd(pitch, roll, airspeed, altitude, sideslip, heading):
     if pfd_proc.poll() is None:
-        msg = str(pitch) + "," + str(roll) + "," + str(airspeed) + "," + str(altitude) + "," + str(-sideslip) + "\n"
+        msg = str(pitch) + "," + str(roll) + "," + str(airspeed) + "," + str(altitude) + "," + str(-sideslip) + "," + str(heading) + "\n"
         pfd_proc.stdin.write(msg)
         pfd_proc.stdin.flush()
 
@@ -426,9 +427,9 @@ def get_xfoil_data(name, flapx, flapy, flapang, reynolds, mach, availableAngles=
 
 
 def get_angular_acceleration(moment, Ixx, Iyy, Izz, Ixy, Ixz, Iyz, pitchRate, rollRate, yawRate):
-    wx = -rollRate
-    xy = pitchRate
-    xz = -yawRate
+    wx = -math.radians(rollRate)
+    wy = math.radians(pitchRate)
+    wz = -math.radians(yawRate)
     Lx =  Ixx * wx - Ixy * wy - Ixz * wz
     Ly = -Ixy * wx + Iyy * wy - Iyz * wz
     Lz = -Ixz * wx - Iyz * wy + Izz * wz
@@ -449,7 +450,7 @@ def get_angular_acceleration(moment, Ixx, Iyy, Izz, Ixy, Ixz, Iyz, pitchRate, ro
     y = b*tauX + e*tauY + f*tauZ
     z = c*tauX + f*tauY + i*tauZ
 
-    return [y, -x, -z]
+    return [math.degrees(y), -math.degrees(x), -math.degrees(z)]
 
 def moment_from_force(f, cg, origin):
     arm = add_vectors(origin, scale_vector(cg, -1))
@@ -803,6 +804,7 @@ class StaticModel:
         self.pitch = 0
         self.roll = 0
         self.yaw = 0
+        self.heading = 0
         self.cg = [0, 0, 0]
         self.mass = 0
         self.force = [0, 0, 0]
@@ -920,9 +922,13 @@ class StaticModel:
 
     def update_forces(self, incidence, airspeed, pathAngle):
         self.pitch = pathAngle + self.rolled_incidence(incidence)
+        self.pathAngle = pathAngle
         
         for element in self.aeroElements:
-            element.update_forces(incidence, airspeed)
+            vx = airspeed - math.radians(self.yawRate) * element.position[1]
+            vy = math.radians(self.rollRate) * element.position[1]
+            localIncidence = incidence + math.degrees(math.atan(vy / vx))
+            element.update_forces(localIncidence, math.sqrt(vx**2 + vy**2))
         for element in self.massElements:
             element.update_weight(self.pitch, self.roll)
 
@@ -1069,14 +1075,36 @@ class StaticModel:
         plt.show(block=False)
 
     def update_pfd(self):
-        update_pfd(self.pitch, self.roll, self.airspeed, self.altitude, self.force[1] / self.mass / 4)
+        update_pfd(self.pitch, self.roll, self.airspeed, self.altitude, self.force[1] / self.mass / 4, self.heading)
         """
         pfd.pitchAngle(self.pitch)
         pfd.rollAngle(self.roll)
         pfd.kias(self.airspeed)
         pfd.update()
         app.processEvents()"""
-            
+
+    def simulate_step(self, dt):
+        AoA = self.unrolled_incidence(self.pitch - self.pathAngle)
+        self.update_everything(AoA, self.airspeed, self.pathAngle)
+
+        self.altitude += self.airspeed * math.sin(math.radians(self.pathAngle))
+
+        normalForce = self.force[2] * math.cos(math.radians(AoA)) - self.force[0] * math.sin(math.radians(AoA))
+        self.pathAngle += math.degrees(normalForce / (self.mass * self.airspeed)) * dt
+        
+        vx = self.airspeed * math.cos(math.radians(AoA)) # positive forwards
+        vy = self.airspeed * math.sin(math.radians(AoA)) # positive down
+        vx -= self.force[0] * dt / self.mass
+        vy -= self.force[2] * dt / self.mass
+        self.airspeed = math.sqrt(vx**2 + vy**2)
+        
+        angularAcc = get_angular_acceleration(self.moment, self.Ixx, self.Iyy, self.Izz, self.Ixy, self.Ixz, self.Iyz, self.pitchRate, self.rollRate, self.yawRate)
+        self.pitch += self.pitchRate * dt + 0.5 * angularAcc[0] * dt**2 # only true when roll = 0. fix later
+        self.roll += self.rollRate * dt + 0.5 * angularAcc[1] * dt**2
+        self.heading += self.yawRate * dt + 0.5 * angularAcc[2] * dt**2 # only true when roll = 0. fix later
+        self.pitchRate += angularAcc[0] * dt
+        self.rollRate += angularAcc[1] * dt
+        self.yawRate += angularAcc[2] * dt
 
 class DynamicWing:
     def __init__(self, profile, flapx, flapy, flapang, span, chordEq, dihedralEq, sweepEq, twistEq, reflect, inverted, numElements, x0, y0, z0):
@@ -1187,6 +1215,7 @@ class DynamicModel:
         self.roll = 0
         self.pitch = 0
         self.yaw = 0 # properly dealing with yaw will be done later
+        self.heading = 0
         self.pathAngle = 0
         self.fixPitch = False
         self.acc = 0
@@ -1207,6 +1236,7 @@ class DynamicModel:
         self.pitchRate = other.pitchRate
         self.rollRate = other.rollRate
         self.yawRate = other.yawRate
+        self.heading = other.heading
         
 
     def load_madm2(self, path):
@@ -1365,10 +1395,17 @@ class DynamicModel:
         for motor in self.motors:
             static.thrustElements.append(motor.compile(self.variables))
 
+        static.pathAngle = self.pathAngle
         static.pitch = self.pitch
         static.roll = self.roll
+        static.yaw = self.yaw
+        static.pitchRate = self.pitchRate
+        static.rollRate = self.rollRate
+        static.yawRate = self.yawRate
         static.airspeed = self.airspeed
         static.altitude = self.altitude
+        static.acc = self.acc
+        static.heading = self.heading
         static.update_cg()
         return static
 
@@ -1556,9 +1593,25 @@ if __name__ == "__main__":
     print("Optimal tail trim angle:", dynamic.optimize_variable_for_moment("trim", 0, 0))
 
 
+    # simulation test
+
+    dynamic.set_variable("thrust", "0")
+    dynamic.set_variable("aileronSetting", "-0.3")
+
+    static = dynamic.compile()
+    import time
+    for i in range(50):
+        t1 = time.time()
+        static.simulate_step(0.05)
+        t2 = time.time()
+        static.simulate_step(0.05)
+        print(t2 - t1)
+        static.redraw_model_diagram()
+
+
     # control surface animation test
 
-    for i in range(10):
+    for i in range(0):
         dynamic.set_variable("flapSetting", "0.3")
         dynamic.quick_draw()
         dynamic.set_variable("flapSetting", "0.6")
@@ -1634,6 +1687,7 @@ if __name__ == "__main__":
         dynamic.quick_draw()
         dynamic.set_variable("rotorAngle", "0")
         dynamic.quick_draw()
+    
 
 
     """
