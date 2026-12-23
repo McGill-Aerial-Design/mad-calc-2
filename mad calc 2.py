@@ -1,6 +1,7 @@
 import xfoil
 from matplotlib import pyplot as plt
 import math
+import re
 import numpy as np
 from pathlib import Path
 import subprocess
@@ -443,7 +444,7 @@ def get_angular_acceleration(moment, Ixx, Iyy, Izz, Ixy, Ixz, Iyz, pitchRate, ro
     b = (Ixy*Izz + Ixz*Iyz) / det
     c = (Ixy*Iyz + Iyy*Ixz) / det
     e = (Ixx*Izz - Ixz**2) / det
-    f = (Ixx*Iyz + Iyy*Ixz) / det
+    f = (Ixx*Iyz + Ixy*Ixz) / det
     i = (Ixx*Iyy - Ixy**2) / det
     
     x = a*tauX + b*tauY + c*tauZ
@@ -517,7 +518,7 @@ def evaluate(string, variables=None):
         string = string.replace("**", "^")
 
     if "--" in string:
-        string = string.replace("--", "")
+        string = re.sub(r"(?<=[\d.)])--", "+", string).replace("--", "") # a - -b is a + b
 
     if string == "":
         return 0
@@ -943,6 +944,7 @@ class StaticModel:
         for element in self.aeroElements:
             vx = airspeed - math.radians(self.yawRate) * element.position[1]
             vy = math.radians(self.rollRate) * element.position[1]
+            vy += math.radians(self.pitchRate) * (element.position[0] + element.chord / 4 - self.cg[0])
             localIncidence = incidence + math.degrees(math.atan(vy / vx))
             element.update_forces(localIncidence, math.sqrt(vx**2 + vy**2))
         for element in self.massElements:
@@ -966,12 +968,12 @@ class StaticModel:
         self.Iyz = 0
         for element in self.massElements:
             position = add_vectors(scale_vector(self.cg, -1), element.position)
-            self.Ixx += element.Ixx + element.mass * (element.position[1]**2 + position[2]**2)
-            self.Iyy += element.Iyy + element.mass * (element.position[0]**2 + position[2]**2)
-            self.Izz += element.Izz + element.mass * (element.position[0]**2 + position[1]**2)
-            self.Ixy += element.Ixy + element.mass * element.position[0] * position[1]
-            self.Ixy += element.Ixz + element.mass * element.position[0] * position[2]
-            self.Iyz += element.Iyz + element.mass * element.position[1] * position[2]
+            self.Ixx += element.Ixx + element.mass * (position[1]**2 + position[2]**2)
+            self.Iyy += element.Iyy + element.mass * (position[0]**2 + position[2]**2)
+            self.Izz += element.Izz + element.mass * (position[0]**2 + position[1]**2)
+            self.Ixy += element.Ixy + element.mass * position[0] * position[1]
+            self.Ixz += element.Ixz + element.mass * position[0] * position[2]
+            self.Iyz += element.Iyz + element.mass * position[1] * position[2]
 
     def update_moment(self):
         self.update_cg()
@@ -1097,7 +1099,7 @@ class StaticModel:
         AoA = self.unrolled_incidence(self.pitch - self.pathAngle)
         self.update_everything(AoA, self.airspeed, self.pathAngle)
 
-        self.altitude += self.airspeed * math.sin(math.radians(self.pathAngle))
+        self.altitude += self.airspeed * math.sin(math.radians(self.pathAngle)) * dt
 
         u = -math.sin(math.radians(AoA)) * math.cos(math.radians(self.roll))
         v = -math.sin(math.radians(self.roll))
