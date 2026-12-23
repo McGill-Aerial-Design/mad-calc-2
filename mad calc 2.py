@@ -589,9 +589,9 @@ def evaluate(string, variables=None):
         if operator == "tan":
             return evaluate(string[0:loc] + str(math.tan(evaluate(string[loc+3:]))))
         if operator == "log":
-            return evaluate(string[0:loc] + str(math.log(evaluate(string[loc+3:])), 10))
+            return evaluate(string[0:loc] + str(math.log10(evaluate(string[loc+3:]))))
         if operator == "ln":
-            return evaluate(string[0:loc] + str(math.log(evaluate(string[loc+2:])), math.e))
+            return evaluate(string[0:loc] + str(math.log(evaluate(string[loc+2:]))))
         if operator == "rad":
             return evaluate(string[0:loc] + str(math.radians(evaluate(string[loc+3:]))))
         if operator == "deg":
