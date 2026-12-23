@@ -914,11 +914,26 @@ class StaticModel:
             element.update_xfoil_data(airspeed)
 
     def rolled_incidence(self, i):
-        # difference between pitch and glide path, accounting for roll
-        return math.degrees(math.atan(math.tan(math.radians(i)) * math.cos(math.radians(self.roll))))
+        # get difference between pitch and glide path from AoA, accounting for roll
+        offset = 0
+        if i > 90:
+            offset = 180
+            i -= 180
+        if i < -90:
+            offset = -180
+            i += 180
+        return math.degrees(math.atan(math.tan(math.radians(i)) * math.cos(math.radians(self.roll)))) + offset
 
     def unrolled_incidence(self, i):
-        return math.degrees(math.atan(math.tan(math.radians(i)) / math.cos(math.radians(self.roll))))
+        # inverse of rolled_incidence()
+        offset = 0
+        if i > 90:
+            offset = 180
+            i -= 180
+        if i < -90:
+            offset = -180
+            i += 180
+        return math.degrees(math.atan(math.tan(math.radians(i)) / math.cos(math.radians(self.roll)))) + offset
 
     def update_forces(self, incidence, airspeed, pathAngle):
         self.pitch = pathAngle + self.rolled_incidence(incidence)
@@ -1089,22 +1104,56 @@ class StaticModel:
 
         self.altitude += self.airspeed * math.sin(math.radians(self.pathAngle))
 
-        normalForce = self.force[2] * math.cos(math.radians(AoA)) - self.force[0] * math.sin(math.radians(AoA))
+        u = -math.sin(math.radians(AoA)) * math.cos(math.radians(self.roll))
+        v = -math.sin(math.radians(self.roll))
+        w = math.cos(math.radians(AoA)) * math.cos(math.radians(self.roll))
+        normalForce = self.force[0] * u + self.force[1] * v + self.force[2] * w
         self.pathAngle += math.degrees(normalForce / (self.mass * self.airspeed)) * dt
+        print(u**2 + v**2 + w**2, u, v, w, self.pathAngle, AoA)
         
         vx = self.airspeed * math.cos(math.radians(AoA)) # positive forwards
         vy = self.airspeed * math.sin(math.radians(AoA)) # positive down
         vx -= self.force[0] * dt / self.mass
         vy -= self.force[2] * dt / self.mass
+        
         self.airspeed = math.sqrt(vx**2 + vy**2)
         
         angularAcc = get_angular_acceleration(self.moment, self.Ixx, self.Iyy, self.Izz, self.Ixy, self.Ixz, self.Iyz, self.pitchRate, self.rollRate, self.yawRate)
-        self.pitch += self.pitchRate * dt + 0.5 * angularAcc[0] * dt**2 # only true when roll = 0. fix later
+        bodyFramePitchChange = (self.pitchRate * dt + 0.5 * angularAcc[0] * dt**2)
+        bodyFrameHeadingChange = self.yawRate * dt + 0.5 * angularAcc[2] * dt**2
+        self.pitch += bodyFramePitchChange * math.cos(math.radians(self.roll)) + bodyFrameHeadingChange * math.sin(math.radians(self.roll))
+        self.heading += bodyFramePitchChange * math.sin(math.radians(self.roll)) + bodyFrameHeadingChange * math.cos(math.radians(self.roll))
         self.roll += self.rollRate * dt + 0.5 * angularAcc[1] * dt**2
-        self.heading += self.yawRate * dt + 0.5 * angularAcc[2] * dt**2 # only true when roll = 0. fix later
         self.pitchRate += angularAcc[0] * dt
         self.rollRate += angularAcc[1] * dt
         self.yawRate += angularAcc[2] * dt
+
+        self.heading = self.heading % 360
+        while self.pitch > 180:
+            self.pitch -= 360
+        while self.pitch < -180:
+            self.pitch += 360
+        while self.roll > 180:
+            self.roll -= 360
+        while self.roll < -180:
+            self.roll += 360
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 class DynamicWing:
     def __init__(self, profile, flapx, flapy, flapang, span, chordEq, dihedralEq, sweepEq, twistEq, reflect, inverted, numElements, x0, y0, z0):
@@ -1596,16 +1645,18 @@ if __name__ == "__main__":
     # simulation test
 
     dynamic.set_variable("thrust", "0")
-    dynamic.set_variable("aileronSetting", "-0.3")
+    #dynamic.set_variable("aileronSetting", "1")
+    #dynamic.set_variable("elevatorSetting", "0.6")
+    dynamic.airspeed = 15
 
     static = dynamic.compile()
-    import time
-    for i in range(50):
-        t1 = time.time()
+    #import time
+    while True:
+        #t1 = time.time()
         static.simulate_step(0.05)
-        t2 = time.time()
+        #t2 = time.time()
         static.simulate_step(0.05)
-        print(t2 - t1)
+        #print(t2 - t1)
         static.redraw_model_diagram()
 
 
