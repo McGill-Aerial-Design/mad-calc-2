@@ -821,6 +821,7 @@ class StaticModel:
         self.pitchRate = 0
         self.rollRate = 0
         self.yawRate = 0
+        self.simTime = 0
 
     def get_fig(self):
         return [self.model_diagram_fig, self.model_diagram]
@@ -916,22 +917,22 @@ class StaticModel:
     def rolled_incidence(self, i):
         # get difference between pitch and glide path from AoA, accounting for roll
         offset = 0
-        if i > 90:
-            offset = 180
+        while i > 90:
+            offset += 180
             i -= 180
-        if i < -90:
-            offset = -180
+        while i < -90:
+            offset -=180
             i += 180
         return math.degrees(math.atan(math.tan(math.radians(i)) * math.cos(math.radians(self.roll)))) + offset
 
     def unrolled_incidence(self, i):
         # inverse of rolled_incidence()
         offset = 0
-        if i > 90:
-            offset = 180
+        while i > 90:
+            offset += 180
             i -= 180
-        if i < -90:
-            offset = -180
+        while i < -90:
+            offset -=180
             i += 180
         return math.degrees(math.atan(math.tan(math.radians(i)) / math.cos(math.radians(self.roll)))) + offset
 
@@ -1091,12 +1092,6 @@ class StaticModel:
 
     def update_pfd(self):
         update_pfd(self.pitch, self.roll, self.airspeed, self.altitude, self.force[1] / self.mass / 4, self.heading)
-        """
-        pfd.pitchAngle(self.pitch)
-        pfd.rollAngle(self.roll)
-        pfd.kias(self.airspeed)
-        pfd.update()
-        app.processEvents()"""
 
     def simulate_step(self, dt):
         AoA = self.unrolled_incidence(self.pitch - self.pathAngle)
@@ -1109,7 +1104,7 @@ class StaticModel:
         w = math.cos(math.radians(AoA)) * math.cos(math.radians(self.roll))
         normalForce = self.force[0] * u + self.force[1] * v + self.force[2] * w
         self.pathAngle += math.degrees(normalForce / (self.mass * self.airspeed)) * dt
-        print(u**2 + v**2 + w**2, u, v, w, self.pathAngle, AoA)
+        #print(u**2 + v**2 + w**2, u, v, w, self.pathAngle, AoA)
         
         vx = self.airspeed * math.cos(math.radians(AoA)) # positive forwards
         vy = self.airspeed * math.sin(math.radians(AoA)) # positive down
@@ -1130,13 +1125,49 @@ class StaticModel:
 
         self.heading = self.heading % 360
         while self.pitch > 180:
+            print(">", self.pitch, end="   ")
             self.pitch -= 360
+            self.pathAngle -= 360
+            print(self.pitch)
         while self.pitch < -180:
+            print("<", self.pitch, end="   ")
             self.pitch += 360
+            self.pathAngle += 360
+            print(self.pitch)
         while self.roll > 180:
             self.roll -= 360
         while self.roll < -180:
             self.roll += 360
+
+        self.simTime += dt
+
+    def update_dynamic_sim_graphs(self, figs):
+        if figs == None:
+            altFig = plt.figure().add_subplot()
+            altFig.set_xlabel("Time $s$")
+            altFig.set_ylabel("Altitude $m$")
+            
+            pitchFig = plt.figure().add_subplot()
+            pitchFig.set_xlabel("Time $s$")
+            pitchFig.set_ylabel("Pitch Angle")
+            
+            rollFig = plt.figure().add_subplot()
+            rollFig.set_xlabel("Time $s$")
+            rollFig.set_ylabel("Roll Angle")
+            
+            AoAFig = plt.figure().add_subplot()
+            AoAFig.set_xlabel("Time $s$")
+            AoAFig.set_ylabel("Angle of Attack")
+        else:
+            altFig, pitchFig, rollFig, AoAFig = figs
+
+        altFig.scatter(self.simTime, self.altitude, color="black", marker=".")
+        pitchFig.scatter(self.simTime, self.pitch, color="black", marker=".")
+        rollFig.scatter(self.simTime, self.roll, color="black", marker=".")
+        AoAFig.scatter(self.simTime, self.unrolled_incidence(self.pitch - self.pathAngle), color="black", marker=".")
+
+        plt.show(block=False)
+        return altFig, pitchFig, rollFig, AoAFig
 
 
 
@@ -1273,6 +1304,7 @@ class DynamicModel:
         self.pitchRate = 0
         self.rollRate = 0
         self.yawRate = 0
+        self.simTime = 0
 
     def update_state_from(self, other):
         self.pathAngle = other.pathAngle
@@ -1286,6 +1318,7 @@ class DynamicModel:
         self.rollRate = other.rollRate
         self.yawRate = other.yawRate
         self.heading = other.heading
+        self.simTime = other.simTime
         
 
     def load_madm2(self, path):
@@ -1455,6 +1488,7 @@ class DynamicModel:
         static.altitude = self.altitude
         static.acc = self.acc
         static.heading = self.heading
+        static.simTime = self.simTime
         static.update_cg()
         return static
 
@@ -1650,13 +1684,12 @@ if __name__ == "__main__":
     dynamic.airspeed = 15
 
     static = dynamic.compile()
-    #import time
+    figs = static.update_dynamic_sim_graphs(None)
     while True:
-        #t1 = time.time()
         static.simulate_step(0.05)
-        #t2 = time.time()
+        static.update_dynamic_sim_graphs(figs)
         static.simulate_step(0.05)
-        #print(t2 - t1)
+        static.update_dynamic_sim_graphs(figs)
         static.redraw_model_diagram()
 
 
