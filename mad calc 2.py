@@ -1,7 +1,6 @@
 import xfoil
 from matplotlib import pyplot as plt
 import math
-import re
 import numpy as np
 from pathlib import Path
 import subprocess
@@ -520,7 +519,8 @@ def evaluate(string, variables=None):
         string = string.replace("**", "^")
 
     if "--" in string:
-        string = re.sub(r"(?<=[\d.)])--", "+", string).replace("--", "") # a - -b is a + b
+        string = string.replace("--", "+")
+        # fix the "5--3" -> "53" issue
 
     if string == "":
         return 0
