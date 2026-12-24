@@ -485,8 +485,6 @@ def str_to_bool(s):
         return True
     return False
 
-ADD_SUBTRACT = r"(?:^|(?<=[\d.]))[+-]" # not the sign of a number, as in 2*-3 or 1e-05
-
 def evaluate(string, variables=None):
     if variables == None:
         variables = []
@@ -519,7 +517,7 @@ def evaluate(string, variables=None):
         string = string.replace("**", "^")
 
     if "--" in string:
-        string = string.replace("--", "+")
+        string = string.replace("--", "")
         # fix the "5--3" -> "53" issue
 
     if string == "":
@@ -545,11 +543,16 @@ def evaluate(string, variables=None):
 
         return evaluate(start + str(evaluate(sub)) + string)
 
-    elif re.search(ADD_SUBTRACT, string):
-        loc = [match.start() for match in re.finditer(ADD_SUBTRACT, string)][-1]
-        addsub = 1 if string[loc] == "+" else -1 # 1 for addition, -1 for subtraction
-
-        return evaluate(string[0:loc]) + addsub * evaluate(string[loc+1:])
+    elif "+" in string or "-" in string:
+        loc = -1
+        addsub = 1 # 1 for addition, -1 for subtraction
+        if "+" in string:
+            if string.rfind("+") > loc:
+                loc = string.rfind("+")
+        if "-" in string:
+            if string.rfind("-") > loc:
+                addsub = -1
+                loc = string.rfind("-")
 
     elif "*" in string or "/" in string or "%" in string:
         loc = -1
