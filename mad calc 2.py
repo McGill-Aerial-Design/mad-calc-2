@@ -553,6 +553,8 @@ def evaluate(string, variables=None):
             if string.rfind("-") > loc:
                 addsub = -1
                 loc = string.rfind("-")
+        
+        return evaluate(string[0:loc]) + addsub * evaluate(string[loc+1:])
 
     elif "*" in string or "/" in string or "%" in string:
         loc = -1
