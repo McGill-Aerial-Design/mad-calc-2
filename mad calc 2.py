@@ -518,6 +518,7 @@ def evaluate(string, variables=None):
 
     if "--" in string:
         string = string.replace("--", "")
+        # fix the "5--3" -> "53" issue
 
     if string == "":
         return 0
@@ -552,7 +553,7 @@ def evaluate(string, variables=None):
             if string.rfind("-") > loc:
                 addsub = -1
                 loc = string.rfind("-")
-
+        
         return evaluate(string[0:loc]) + addsub * evaluate(string[loc+1:])
 
     elif "*" in string or "/" in string or "%" in string:
@@ -593,9 +594,9 @@ def evaluate(string, variables=None):
         if operator == "tan":
             return evaluate(string[0:loc] + str(math.tan(evaluate(string[loc+3:]))))
         if operator == "log":
-            return evaluate(string[0:loc] + str(math.log(evaluate(string[loc+3:])), 10))
+            return evaluate(string[0:loc] + str(math.log10(evaluate(string[loc+3:]))))
         if operator == "ln":
-            return evaluate(string[0:loc] + str(math.log(evaluate(string[loc+2:])), math.e))
+            return evaluate(string[0:loc] + str(math.log(evaluate(string[loc+2:]))))
         if operator == "rad":
             return evaluate(string[0:loc] + str(math.radians(evaluate(string[loc+3:]))))
         if operator == "deg":
@@ -953,6 +954,7 @@ class StaticModel:
         for element in self.aeroElements:
             vx = airspeed - math.radians(self.yawRate) * element.position[1]
             vy = math.radians(self.rollRate) * element.position[1]
+            vy += math.radians(self.pitchRate) * (element.position[0] + element.chord / 4 - self.cg[0])
             localIncidence = incidence + math.degrees(math.atan(vy / vx))
             element.update_forces(localIncidence, math.sqrt(vx**2 + vy**2))
         for element in self.massElements:
