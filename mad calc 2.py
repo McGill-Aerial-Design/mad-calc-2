@@ -919,7 +919,12 @@ class StaticModel:
         while i < -90:
             offset -=180
             i += 180
-        return math.degrees(math.atan(math.tan(math.radians(i)) * math.cos(math.radians(self.roll)))) + offset
+        i = math.degrees(math.atan(math.tan(math.radians(i)) * math.cos(math.radians(self.roll)))) + offset
+        while i > 180:
+            i -= 360
+        while i < -180:
+            i += 360
+        return i
 
     def unrolled_incidence(self, i):
         # inverse of rolled_incidence()
@@ -930,7 +935,12 @@ class StaticModel:
         while i < -90:
             offset -=180
             i += 180
-        return math.degrees(math.atan(math.tan(math.radians(i)) / math.cos(math.radians(self.roll)))) + offset
+        i = math.degrees(math.atan(math.tan(math.radians(i)) / math.cos(math.radians(self.roll)))) + offset
+        while i > 180:
+            i -= 360
+        while i < -180:
+            i += 360
+        return i
 
     def update_forces(self, incidence, airspeed, pathAngle):
         self.pitch = pathAngle + self.rolled_incidence(incidence)
@@ -1121,16 +1131,26 @@ class StaticModel:
         self.yawRate += angularAcc[2] * dt
 
         self.heading = self.heading % 360
-        while self.pitch > 180:
-            print(">", self.pitch, end="   ")
-            self.pitch -= 360
-            self.pathAngle -= 360
-            print(self.pitch)
-        while self.pitch < -180:
-            print("<", self.pitch, end="   ")
-            self.pitch += 360
-            self.pathAngle += 360
-            print(self.pitch)
+        #while self.pitch > 180:
+        #    self.pitch -= 360
+        #    self.pathAngle -= 360
+        #while self.pitch < -180:
+        #    self.pitch += 360
+        #    self.pathAngle += 360
+
+        while self.pitch > 90 or self.pitch < -90:
+            if self.pitch > 90:
+                #print(">", self.pitch, end="   ")
+                self.pitch = 180 - self.pitch
+                self.pathAngle = 180 - self.pathAngle
+                self.roll += 180
+                #print(self.pitch)
+            if self.pitch < -90:
+                #print("<", self.pitch, end="   ")
+                self.pitch = -180 - self.pitch
+                self.pathAngle = -180 - self.pathAngle
+                self.roll += 180
+                #print(self.pitch)
         while self.roll > 180:
             self.roll -= 360
         while self.roll < -180:
@@ -1676,9 +1696,9 @@ if __name__ == "__main__":
     # simulation test
 
     dynamic.set_variable("thrust", "0")
-    #dynamic.set_variable("aileronSetting", "1")
+    dynamic.set_variable("aileronSetting", "1")
     #dynamic.set_variable("elevatorSetting", "0.6")
-    dynamic.airspeed = 15
+    dynamic.airspeed = 10
 
     static = dynamic.compile()
     figs = static.update_dynamic_sim_graphs(None)
