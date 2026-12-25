@@ -25,7 +25,7 @@ AIR_TEMPERATURE = 273.15 + 10
 N_CRIT = 7 # lower numbers -> more turbulent conditions
 
 CL_MULTIPLIER = 1 / 1.5
-CD_MULTIPLIER = 1.5
+CD_MULTIPLIER = 10
 CM_MULTIPLIER = 1 / 1.5
 
 XFOIL_FAIL_TOLERANCE = 2
@@ -486,6 +486,7 @@ def str_to_bool(s):
     return False
 
 def evaluate(string, variables=None):
+    print("eval:", string)
     if variables == None:
         variables = []
 
@@ -516,9 +517,22 @@ def evaluate(string, variables=None):
     if "**" in string:
         string = string.replace("**", "^")
 
-    if "--" in string:
-        string = string.replace("--", "")
-        # fix the "5--3" -> "53" issue
+    checkList = ["--", "+-", "-+", "++"]
+    done = False
+    while not done:
+        done = True
+        if "--" in string:
+            string = string.replace("--", "+")
+            done = False
+        if "+-" in string:
+            string = string.replace("+-", "-")
+            done = False
+        if "-+" in string:
+            string = string.replace("-+", "-")
+            done = False
+        if "++" in string:
+            string = string.replace("++", "+")
+            done = False
 
     if string == "":
         return 0
@@ -543,7 +557,7 @@ def evaluate(string, variables=None):
 
         return evaluate(start + str(evaluate(sub)) + string)
 
-    elif "+" in string or "-" in string:
+    if "+" in string or "-" in string:
         loc = -1
         addsub = 1 # 1 for addition, -1 for subtraction
         if "+" in string:
@@ -553,10 +567,16 @@ def evaluate(string, variables=None):
             if string.rfind("-") > loc:
                 addsub = -1
                 loc = string.rfind("-")
-        
-        return evaluate(string[0:loc]) + addsub * evaluate(string[loc+1:])
 
-    elif "*" in string or "/" in string or "%" in string:
+        #if string[loc-1] == "*":
+        #    return evaluate(string[0:loc-1]) * addsub * evaluate(string[loc+1:])
+        #if string[loc-1] == "/":
+        #    return evaluate(string[0:loc-1]) * addsub / evaluate(string[loc+1:])
+
+        if string[loc-1] not in "*/":
+            return evaluate(string[0:loc]) + addsub * evaluate(string[loc+1:])
+
+    if "*" in string or "/" in string or "%" in string:
         loc = -1
         operator = ""
         if "*" in string:
@@ -571,14 +591,15 @@ def evaluate(string, variables=None):
             if string.rfind("%") > loc:
                 operator = "%"
                 loc = string.rfind("%")
-
+        
         if operator == "/":
+            print(string[0:loc], "div", string[loc+1:])
             return evaluate(string[0:loc]) / evaluate(string[loc+1:])
         elif operator == "*":
             return evaluate(string[0:loc]) * evaluate(string[loc+1:])
         return evaluate(string[0:loc]) % evaluate(string[loc+1:])
 
-    elif "sin" in string or "cos" in string or "tan" in string or "log" in string or "ln" in string or "rad" in string or "deg" in string:
+    if "sin" in string or "cos" in string or "tan" in string or "log" in string or "ln" in string or "rad" in string or "deg" in string:
         loc = -1
         operator = ""
         for op in ["sin", "cos", "tan", "log", "ln", "rad", "deg"]:
@@ -602,7 +623,7 @@ def evaluate(string, variables=None):
         if operator == "deg":
             return evaluate(string[0:loc] + str(math.degrees(evaluate(string[loc+3:]))))
 
-    elif "^" in string:
+    if "^" in string:
         loc = string.find("^")
         return evaluate(string[0:loc]) ** evaluate(string[loc+1:])
 
@@ -952,8 +973,8 @@ class StaticModel:
         self.pathAngle = pathAngle
         
         for element in self.aeroElements:
-            vx = airspeed - math.radians(self.yawRate) * element.position[1]
-            vy = math.radians(self.rollRate) * element.position[1]
+            vx = airspeed - math.radians(self.yawRate) * (element.position[1] - self.cg[1])
+            vy = math.radians(self.rollRate) * (element.position[1] - self.cg[1])
             vy += math.radians(self.pitchRate) * (element.position[0] + element.chord / 4 - self.cg[0])
             localIncidence = incidence + math.degrees(math.atan(vy / vx))
             element.update_forces(localIncidence, math.sqrt(vx**2 + vy**2))
@@ -1672,8 +1693,8 @@ class DynamicModel:
 if __name__ == "__main__":
     multiprocessing.set_start_method('spawn')
 
-    #import sys
-    #sys.exit()
+    import sys
+    sys.exit()
 
     
     # xfoil in multiprocessing:
@@ -1701,7 +1722,7 @@ if __name__ == "__main__":
     # simulation test
 
     dynamic.set_variable("thrust", "0")
-    dynamic.set_variable("aileronSetting", "1")
+    #dynamic.set_variable("aileronSetting", "0.3")
     #dynamic.set_variable("elevatorSetting", "0.6")
     dynamic.airspeed = 10
 
