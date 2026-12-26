@@ -67,10 +67,12 @@ def poll_stdin():
         data = latest.split(",")
         pfd.pitchAngle(float(data[0]))
         pfd.rollAngle(float(data[1]))
-        pfd.kias(float(data[2]))
-        pfd.altitude(float(data[3]))
-        pfd.slip(float(data[4]))
-        pfd.alt_setting(float(data[5]) / 33.86389) # using this to display heading, because no hdg indicator, and don't need altimeter setting
+        pfd.ktas(float(data[2]))      # not traditional definition. shows magnitude of airspeed, even if not in direction of aircraft
+        pfd.kias(float(data[3]))      # component of airspeed parallel to the pitot tube
+        pfd.altitude(float(data[4]))
+        pfd.slip(float(data[5]))
+        pfd.gs(float(data[6]) / 33.86389)          # using this to display heading, because no hdg indicator, and we don't care about ground speed
+        pfd.alt_setting(10 * float(data[7]) / 33.86389) # using this to display angle of attack, since we don't need altimeter setting
 
         # maybe add more display parameters here later
 
@@ -87,9 +89,10 @@ if __name__ == "__main__":
         text=True
     )
 
-def update_pfd(pitch, roll, airspeed, altitude, sideslip, heading):
+def update_pfd(pitch, roll, airspeed, AoA, altitude, sideslip, heading):
     if pfd_proc.poll() is None:
-        msg = str(pitch) + "," + str(roll) + "," + str(airspeed) + "," + str(altitude) + "," + str(-sideslip) + "," + str(heading) + "\n"
+        indicatedAirspeed = airspeed * math.cos(math.radians(AoA))
+        msg = str(pitch) + "," + str(roll) + "," + str(airspeed) + "," + str(indicatedAirspeed) + "," + str(altitude) + "," + str(-sideslip) + "," + str(heading) + "," + str(AoA) + "\n"
         pfd_proc.stdin.write(msg)
         pfd_proc.stdin.flush()
 
@@ -486,7 +489,6 @@ def str_to_bool(s):
     return False
 
 def evaluate(string, variables=None):
-    print("eval:", string)
     if variables == None:
         variables = []
 
@@ -568,11 +570,6 @@ def evaluate(string, variables=None):
                 addsub = -1
                 loc = string.rfind("-")
 
-        #if string[loc-1] == "*":
-        #    return evaluate(string[0:loc-1]) * addsub * evaluate(string[loc+1:])
-        #if string[loc-1] == "/":
-        #    return evaluate(string[0:loc-1]) * addsub / evaluate(string[loc+1:])
-
         if string[loc-1] not in "*/":
             return evaluate(string[0:loc]) + addsub * evaluate(string[loc+1:])
 
@@ -593,7 +590,6 @@ def evaluate(string, variables=None):
                 loc = string.rfind("%")
         
         if operator == "/":
-            print(string[0:loc], "div", string[loc+1:])
             return evaluate(string[0:loc]) / evaluate(string[loc+1:])
         elif operator == "*":
             return evaluate(string[0:loc]) * evaluate(string[loc+1:])
@@ -968,6 +964,9 @@ class StaticModel:
             i += 360
         return i
 
+    def AoA(self):
+        return self.unrolled_incidence(self.pitch - self.pathAngle)
+
     def update_forces(self, incidence, airspeed, pathAngle):
         self.pitch = pathAngle + self.rolled_incidence(incidence)
         self.pathAngle = pathAngle
@@ -1124,10 +1123,10 @@ class StaticModel:
         plt.show(block=False)
 
     def update_pfd(self):
-        update_pfd(self.pitch, self.roll, self.airspeed, self.altitude, self.force[1] / self.mass / 4, self.heading)
+        update_pfd(self.pitch, self.roll, self.airspeed, self.AoA(), self.altitude, self.force[1] / self.mass / 4, self.heading)
 
     def simulate_step(self, dt):
-        AoA = self.unrolled_incidence(self.pitch - self.pathAngle)
+        AoA = self.AoA()
         self.update_everything(AoA, self.airspeed, self.pathAngle)
 
         self.altitude += self.airspeed * math.sin(math.radians(self.pathAngle)) * dt
@@ -1156,27 +1155,20 @@ class StaticModel:
         self.rollRate += angularAcc[1] * dt
         self.yawRate += angularAcc[2] * dt
 
-        self.heading = self.heading % 360
-        #while self.pitch > 180:
-        #    self.pitch -= 360
-        #    self.pathAngle -= 360
-        #while self.pitch < -180:
-        #    self.pitch += 360
-        #    self.pathAngle += 360
-
         while self.pitch > 90 or self.pitch < -90:
             if self.pitch > 90:
-                #print(">", self.pitch, end="   ")
                 self.pitch = 180 - self.pitch
                 self.pathAngle = 180 - self.pathAngle
                 self.roll += 180
-                #print(self.pitch)
+                self.heading += 180
             if self.pitch < -90:
-                #print("<", self.pitch, end="   ")
                 self.pitch = -180 - self.pitch
                 self.pathAngle = -180 - self.pathAngle
                 self.roll += 180
-                #print(self.pitch)
+                self.heading += 180
+                
+        self.heading = self.heading % 360
+        
         while self.roll > 180:
             self.roll -= 360
         while self.roll < -180:
@@ -1184,7 +1176,10 @@ class StaticModel:
 
         self.simTime += dt
 
-    def update_dynamic_sim_graphs(self, figs):
+    def update_dynamic_sim_graphs(self, figs, color="black", addLabel = None):
+        if self.is_stalled():
+            color = "red"
+        
         if figs == None:
             altFig = plt.figure().add_subplot()
             altFig.set_xlabel("Time $s$")
@@ -1201,16 +1196,30 @@ class StaticModel:
             AoAFig = plt.figure().add_subplot()
             AoAFig.set_xlabel("Time $s$")
             AoAFig.set_ylabel("Angle of Attack")
+            
+            airspeedFig = plt.figure().add_subplot()
+            airspeedFig.set_xlabel("Time $s$")
+            airspeedFig.set_ylabel("Airspeed $ms^{-1}$")
         else:
-            altFig, pitchFig, rollFig, AoAFig = figs
+            altFig, pitchFig, rollFig, AoAFig, airspeedFig = figs
 
-        altFig.scatter(self.simTime, self.altitude, color="black", marker=".")
-        pitchFig.scatter(self.simTime, self.pitch, color="black", marker=".")
-        rollFig.scatter(self.simTime, self.roll, color="black", marker=".")
-        AoAFig.scatter(self.simTime, self.unrolled_incidence(self.pitch - self.pathAngle), color="black", marker=".")
+        altFig.scatter(self.simTime, self.altitude, color=color, marker=".", label=addLabel)
+        pitchFig.scatter(self.simTime, self.pitch, color=color, marker=".", label=addLabel)
+        rollFig.scatter(self.simTime, self.roll, color=color, marker=".", label=addLabel)
+        AoAFig.scatter(self.simTime, self.AoA(), color=color, marker=".", label=addLabel)
+
+        indicatedAirspeed = self.airspeed * math.cos(math.radians(self.AoA()))
+        airspeedFig.scatter([self.simTime, self.simTime], [self.airspeed, indicatedAirspeed], color=color, marker=".", label=addLabel)
+
+        if addLabel != None:
+            altFig.legend()
+            pitchFig.legend()
+            rollFig.legend()
+            AoAFig.legend()
+            airspeedFig.legend()
 
         plt.show(block=False)
-        return altFig, pitchFig, rollFig, AoAFig
+        return altFig, pitchFig, rollFig, AoAFig, airspeedFig
 
 
 
@@ -1564,7 +1573,7 @@ class DynamicModel:
 
     def get_moment_current_state(self):
         static = self.compile()
-        static.update_everything(static.unrolled_incidence(self.pitch - self.pathAngle), self.airspeed, self.pathAngle)
+        static.update_everything(static.AoA(), self.airspeed, self.pathAngle)
         return static.moment
 
     def optimize_variable_for_moment(self, varName, desiredMoment, momentAxis, tolerance = 0.001):
@@ -1681,7 +1690,7 @@ class DynamicModel:
 
     def quick_draw(self):
         static = self.compile()
-        static.update_everything(static.unrolled_incidence(self.pitch - self.pathAngle), self.airspeed, self.pathAngle)
+        static.update_everything(static.AoA(), self.airspeed, self.pathAngle)
         static.redraw_model_diagram()
 
     def graph_pitch_moment_velocity(self, minimum, maximum, numSteps, label=None, fig=None):
@@ -1693,8 +1702,8 @@ class DynamicModel:
 if __name__ == "__main__":
     multiprocessing.set_start_method('spawn')
 
-    import sys
-    sys.exit()
+    #import sys
+    #sys.exit()
 
     
     # xfoil in multiprocessing:
@@ -1721,10 +1730,10 @@ if __name__ == "__main__":
 
     # simulation test
 
-    dynamic.set_variable("thrust", "0")
+    dynamic.set_variable("thrust", "3")
     #dynamic.set_variable("aileronSetting", "0.3")
     #dynamic.set_variable("elevatorSetting", "0.6")
-    dynamic.airspeed = 10
+    dynamic.airspeed = 8
 
     static = dynamic.compile()
     figs = static.update_dynamic_sim_graphs(None)
